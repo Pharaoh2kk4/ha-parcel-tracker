@@ -59,6 +59,8 @@ class CainiaoAdapter(Adapter):
         status, payload = await self.get_json(
             URL, {"mailNos": ",".join(batch), "lang": "en-US"}
         )
+        if payload is None:
+            raise AdapterError(f"HTTP {status}: вместо данных страница (вероятно, капча)")
         if (
             status != 200
             or not isinstance(payload, dict)

@@ -18,7 +18,9 @@ async def main(numbers: list[str]) -> None:
     connector = aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())
     async with aiohttp.ClientSession(connector=connector) as session:
         adapters = {cls.id: cls(session) for cls in ADAPTERS}
-        for number in map(clean_number, numbers):
+        for index, number in enumerate(map(clean_number, numbers)):
+            if index:
+                await asyncio.sleep(3)  # carriers answer bursts with a captcha
             found = detect(number)
             print(f"\n{number}: {found.carrier} -> {', '.join(found.adapters)}")
             for key in found.adapters:
