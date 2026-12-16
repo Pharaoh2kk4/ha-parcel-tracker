@@ -1,5 +1,6 @@
 """Pure logic tests with made-up responses in the carriers' formats."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from custom_components.parcel_tracker.adapters import cainiao, uzpost
@@ -54,6 +55,21 @@ def test_cainiao_latest_trace():
     assert [e.status for e in events] == [Status.IN_TRANSIT, Status.DELIVERY]
     assert len(merge([], cainiao.parse({"detailList": [old], "latestTrace": old}))) == 1
     assert normalize("GTMS_OE_DEPART", "") is Status.IN_TRANSIT
+
+
+def test_cainiao_pauses_after_captcha():
+    calls = []
+
+    async def captcha_page(url, params=None):
+        calls.append(url)
+        return 200, None
+
+    adapter = cainiao.CainiaoAdapter(session=None)
+    adapter.get_json = captcha_page
+    for _ in range(2):
+        results, error = asyncio.run(adapter.fetch_many({"LP00123456789012": None}))
+        assert (results, error) == ({}, cainiao.CAPTCHA_ERROR)
+    assert len(calls) == 1
 
 
 def test_uzpost_parse_both_shapes():

@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, EVENTS_IN_ATTRIBUTES, PROGRESS, STATUS_RU, Status
 from .coordinator import ParcelCoordinator
+from .detector import detect
 
 
 def _unique_id(number: str) -> str:
@@ -87,6 +88,11 @@ class ParcelSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
             "alt_number": parcel.get("alt_number"),
             "parcel_name": parcel["name"],
             "carrier": parcel["carrier"],
+            "url": (
+                f"https://global.cainiao.com/detail.htm?mailNoList={self._number}"
+                if "cainiao" in detect(self._number).adapters
+                else None
+            ),
             "hint": parcel["hint"] if not events else "",
             "status_name": STATUS_RU[status],
             "progress": PROGRESS[status],

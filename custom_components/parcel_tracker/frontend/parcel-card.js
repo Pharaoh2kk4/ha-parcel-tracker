@@ -79,6 +79,7 @@ class ParcelTrackerCard extends HTMLElement {
   }
 
   _click(event) {
+    if (event.target.closest("a")) return;
     const row = event.target.closest("[data-number]");
     if (!row) return;
     const number = row.dataset.number;
@@ -106,7 +107,9 @@ class ParcelTrackerCard extends HTMLElement {
         const history = this._open.has(a.tracking_number)
           ? `<ul>${a.events
               .map((e) => `<li>${esc(when(e.time))} — ${esc(e.location)} ${esc(e.text)}</li>`)
-              .join("")}</ul><button type="button">Удалить</button>`
+              .join("")}</ul>${a.url
+              ? `<p><a href="${esc(a.url)}" target="_blank" rel="noreferrer">Открыть на сайте Cainiao</a></p>`
+              : ""}<button type="button">Удалить</button>`
           : "";
         return `
           <div class="row ${s.state === "problem" ? "problem" : ""}"

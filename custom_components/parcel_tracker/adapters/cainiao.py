@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time as clock
 from typing import Any
 
 from ..models import Event, parse_time
@@ -12,6 +13,9 @@ from .base import Adapter, AdapterError
 
 URL = "https://global.cainiao.com/global/detail.json"
 BATCH = 10
+# After a captcha we stop asking for a while instead of trying to get around it.
+CAPTCHA_PAUSE = 12 * 3600
+CAPTCHA_ERROR = "Cainiao показал капчу, запросы приостановлены на 12 часов"
 
 
 def parse(entry: dict[str, Any]) -> list[Event]:
@@ -43,10 +47,13 @@ def parse(entry: dict[str, Any]) -> list[Event]:
 class CainiaoAdapter(Adapter):
     id = "cainiao"
     name = "Cainiao"
+    _paused_until = 0.0
 
     async def fetch_many(self, numbers):
         """One request answers for several numbers at once."""
         results: dict[str, list[Event]] = {}
+        if clock.monotonic() < self._paused_until:
+            return results, CAPTCHA_ERROR
         codes = list(numbers)
         for start in range(0, len(codes), BATCH):
             if start:
@@ -63,7 +70,8 @@ class CainiaoAdapter(Adapter):
             URL, {"mailNos": ",".join(batch), "lang": "en-US"}
         )
         if payload is None:
-            raise AdapterError(f"HTTP {status}: вместо данных страница (вероятно, капча)")
+            self._paused_until = clock.monotonic() + CAPTCHA_PAUSE
+            raise AdapterError(CAPTCHA_ERROR)
         if (
             status != 200
             or not isinstance(payload, dict)
