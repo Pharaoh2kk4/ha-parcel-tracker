@@ -27,14 +27,14 @@ _CODES: dict[str, Status] = {
             "COMMON_INTRANSIT", "TD_TRANS_DEPART", "TD_TRANS_ARRIVE",
             "TD_TRANS_ARRIVE_C", "CC_IM_SUCCESS", "CC_HO_OUT_SUCCESS",
             "GTMS_ACCEPT", "GTMS_SC_ARRIVE", "GTMS_SC_DEPART",
-            "LAST_MILE_ASN_NOTIFY",
+            "LAST_MILE_ASN_NOTIFY", "GTMS_OE_DEPART",
         ),
         Status.IN_TRANSIT,
     ),
     **dict.fromkeys(("CC_EX_START", "CC_HO_IN_SUCCESS", "CC_IM_START"), Status.CUSTOMS),
     **dict.fromkeys(
         (
-            "GTMS_OE_DEPART", "GTMS_DO_DEPART", "GSTA_INFORM_BUYER",
+            "GTMS_DO_DEPART", "GSTA_INFORM_BUYER",
             "GTMS_WAIT_SELF_PICK", "GTMS_STA_SIGNED",
         ),
         Status.DELIVERY,

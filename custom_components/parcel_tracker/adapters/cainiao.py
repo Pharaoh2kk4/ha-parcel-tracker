@@ -15,9 +15,12 @@ BATCH = 10
 
 
 def parse(entry: dict[str, Any]) -> list[Event]:
-    """Only detailList is trusted: for unknown numbers other fields are filler."""
+    """Only events are trusted: for unknown numbers other fields are filler.
+
+    latestTrace may be newer than detailList; duplicates are removed on merge.
+    """
     events = []
-    for item in entry.get("detailList") or []:
+    for item in [*(entry.get("detailList") or []), entry.get("latestTrace")]:
         if not isinstance(item, dict):
             continue
         time = parse_time(item.get("time") or item.get("timeStr"))

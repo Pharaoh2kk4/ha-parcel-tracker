@@ -47,6 +47,15 @@ def test_cainiao_parse():
     assert [e.status for e in events] == [Status.IN_TRANSIT]
 
 
+def test_cainiao_latest_trace():
+    old = {"time": 1_797_000_000_000, "desc": "Departed", "actionCode": "LH_DEPART"}
+    new = {"time": 1_797_100_000_000, "desc": "At station", "actionCode": "GTMS_STA_SIGNED"}
+    events = merge([], cainiao.parse({"detailList": [old], "latestTrace": new}))
+    assert [e.status for e in events] == [Status.IN_TRANSIT, Status.DELIVERY]
+    assert len(merge([], cainiao.parse({"detailList": [old], "latestTrace": old}))) == 1
+    assert normalize("GTMS_OE_DEPART", "") is Status.IN_TRANSIT
+
+
 def test_uzpost_parse_both_shapes():
     ips = [{"OperationalMailitems": {"TMailitemInfoFromScanning": [{"Events": {
         "TMailitemEventScanning": [{
