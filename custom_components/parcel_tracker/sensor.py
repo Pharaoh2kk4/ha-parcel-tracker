@@ -115,6 +115,22 @@ class InTransitSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
         self.entity_id = "sensor.parcels_in_transit"
 
     @property
+    def extra_state_attributes(self) -> dict:
+        """The card reads the archive from here: archived parcels have no sensor."""
+        archived = sorted(
+            (p for p in self.coordinator.parcels.values() if p["archived"]),
+            key=lambda p: p["delivered_at"] or "",
+            reverse=True,
+        )
+        return {
+            "parcel_tracker_summary": True,
+            "archive": [
+                {k: p.get(k) for k in ("number", "name", "delivered_at")}
+                for p in archived[:50]
+            ],
+        }
+
+    @property
     def native_value(self) -> int:
         return sum(
             1 for p in self.coordinator.parcels.values()

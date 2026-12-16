@@ -1,13 +1,31 @@
-// Lovelace card: list of parcels + add form. Type: custom:parcel-tracker-card
+// Lovelace card: list of parcels, menus, archive and add form.
+// Type: custom:parcel-tracker-card
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const when = (v) =>
   v ? new Date(v).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "";
 
+const STATUSES = {
+  pending: "Ожидает",
+  accepted: "Принята",
+  in_transit: "В пути",
+  customs: "Таможня",
+  delivery: "Доставка",
+  delivered: "Получена",
+  problem: "Проблема",
+};
+
+const item = (act, label, extra = "") =>
+  `<button type="button" data-act="${act}" ${extra}>${esc(label)}</button>`;
+
 class ParcelTrackerCard extends HTMLElement {
   setConfig(config) {
     this._config = config;
     this._open = new Set();
+    this._menu = null; // "top" or a tracking number
+    this._picking = false; // status list inside a parcel menu
+    this._archive = false;
+    this._shown = "";
   }
 
   getCardSize() {
@@ -25,10 +43,12 @@ class ParcelTrackerCard extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `
       <style>
-        ha-card { padding: 16px; }
+        ha-card { display: block; padding: 16px; }
+        .title { display: flex; justify-content: space-between; align-items: center; }
         h2 { margin: 0 0 8px; font-size: 1.2em; }
         .row { border-top: 1px solid var(--divider-color); padding: 10px 0; }
-        .head { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; }
+        .head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+        .head b { flex: 1; overflow-wrap: anywhere; }
         .sub, li { color: var(--secondary-text-color); font-size: .9em; }
         .badge { white-space: nowrap; font-weight: 600; color: var(--primary-color); }
         .problem .badge { color: var(--error-color); }
@@ -40,32 +60,48 @@ class ParcelTrackerCard extends HTMLElement {
           border: 1px solid var(--divider-color); background: var(--card-background-color);
           color: var(--primary-text-color); }
         button { cursor: pointer; }
+        .wrap { position: relative; }
+        .dots { border: none; background: none; font-size: 20px; line-height: 1;
+          padding: 4px 10px; }
+        .menu { position: absolute; right: 0; top: 100%; z-index: 5; min-width: 230px;
+          display: grid; padding: 4px; border-radius: 8px;
+          border: 1px solid var(--divider-color);
+          background: var(--card-background-color);
+          box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
+        .menu button { border: none; text-align: left; font-weight: 400; }
+        .menu button:hover { background: var(--divider-color); }
+        .note { color: var(--secondary-text-color); font-size: .9em; }
         .error { color: var(--error-color); }
       </style>
       <ha-card>
-        <h2></h2>
+        <div class="title"><h2></h2><div id="top" class="wrap"></div></div>
         <div id="list"></div>
         <form>
           <input name="number" placeholder="Трек-номер *" required>
           <input name="name" placeholder="Название">
           <input name="phone" placeholder="Телефон (необязательно)">
           <button type="submit">Добавить посылку</button>
-          <div class="error"></div>
         </form>
+        <div class="note"></div>
+        <div class="error"></div>
       </ha-card>`;
     root.querySelector("form").addEventListener("submit", (e) => this._add(e));
-    root.getElementById("list").addEventListener("click", (e) => this._click(e));
+    root.querySelector("ha-card").addEventListener("click", (e) => this._click(e));
   }
 
-  async _call(service, data) {
+  async _call(service, data, note = "") {
     const error = this.shadowRoot.querySelector(".error");
+    const status = this.shadowRoot.querySelector(".note");
     error.textContent = "";
+    status.textContent = note;
     try {
       await this._hass.callService("parcel_tracker", service, data);
       return true;
     } catch (err) {
       error.textContent = err.message;
       return false;
+    } finally {
+      status.textContent = "";
     }
   }
 
@@ -79,51 +115,144 @@ class ParcelTrackerCard extends HTMLElement {
   }
 
   _click(event) {
-    if (event.target.closest("a")) return;
+    const button = event.target.closest("[data-act]");
     const row = event.target.closest("[data-number]");
-    if (!row) return;
-    const number = row.dataset.number;
-    if (event.target.matches("button")) {
-      if (confirm(`Удалить посылку ${number} вместе с историей?`))
-        this._call("remove", { number });
+    const number = row?.dataset.number;
+    if (button) {
+      this._act(button.dataset.act, number, button.dataset.status);
       return;
     }
+    // A click anywhere else closes an open menu.
+    if (this._menu) {
+      this._menu = null;
+      this._render();
+      return;
+    }
+    if (!number || row.dataset.archived || !event.target.closest(".head, .sub")) return;
     this._open.has(number) ? this._open.delete(number) : this._open.add(number);
     this._render();
   }
 
+  _act(act, number, status) {
+    const key = number || "top";
+    if (act === "menu") {
+      this._menu = this._menu === key ? null : key;
+      this._picking = false;
+    } else if (act === "pick") {
+      this._picking = true;
+    } else {
+      this._menu = null;
+      const name = () => this._find(number)?.attributes.parcel_name || "";
+      if (act === "refresh") this._call("refresh", { number }, "Обновляю…");
+      else if (act === "refresh-all") this._call("refresh", {}, "Обновляю…");
+      else if (act === "status") this._call("set_status", { number, status });
+      else if (act === "rename") {
+        const value = prompt("Новое название", name())?.trim();
+        if (value) this._call("add", { number, name: value });
+      } else if (act === "alt") {
+        const current = this._find(number)?.attributes.alt_number || "";
+        const value = prompt("Второй (местный) трек-номер", current)?.trim();
+        if (value) this._call("add", { number, alt_number: value });
+      } else if (act === "remove") {
+        if (confirm(`Удалить посылку ${number} вместе с историей?`))
+          this._call("remove", { number });
+      } else if (act === "archive") {
+        this._archive = !this._archive;
+      } else if (act === "settings") {
+        history.pushState(null, "", "/config/integrations/integration/parcel_tracker");
+        window.dispatchEvent(new CustomEvent("location-changed"));
+      }
+    }
+    this._render();
+  }
+
+  _find(number) {
+    return Object.values(this._hass.states).find(
+      (s) => s.attributes.parcel_tracker && s.attributes.tracking_number === number
+    );
+  }
+
+  _topMenu(archived) {
+    if (this._menu !== "top") return item("menu", "⋮", 'class="dots" aria-label="Меню"');
+    return `${item("menu", "⋮", 'class="dots" aria-label="Меню"')}<div class="menu">
+      ${item("refresh-all", "Обновить все")}
+      ${item("archive", this._archive ? "Скрыть архив" : `Архив полученных (${archived})`)}
+      ${this._hass.user?.is_admin ? item("settings", "Настройки") : ""}
+    </div>`;
+  }
+
+  _parcelMenu() {
+    const body = this._picking
+      ? Object.entries(STATUSES)
+          .map(([key, label]) => item("status", label, `data-status="${key}"`))
+          .join("")
+      : item("refresh", "Обновить сейчас") +
+        item("rename", "Переименовать") +
+        item("pick", "Задать статус ›") +
+        item("alt", "Второй (местный) номер") +
+        item("remove", "Удалить");
+    return `<div class="menu">${body}</div>`;
+  }
+
+  _row(s) {
+    const a = s.attributes;
+    const number = a.tracking_number;
+    const info = [a.location, a.last_event, when(a.last_event_time)]
+      .filter(Boolean).join(" · ") || a.hint || "Данных пока нет";
+    const history = this._open.has(number)
+      ? `<div class="note">${esc(number)}${a.alt_number ? ` · ${esc(a.alt_number)}` : ""}</div>
+         <ul>${a.events
+           .map((e) => `<li>${esc(when(e.time))} — ${esc(e.location)} ${esc(e.text)}</li>`)
+           .join("")}</ul>${a.url
+           ? `<p><a href="${esc(a.url)}" target="_blank" rel="noreferrer">Открыть на сайте Cainiao</a></p>`
+           : ""}`
+      : "";
+    return `
+      <div class="row ${s.state === "problem" ? "problem" : ""}" data-number="${esc(number)}">
+        <div class="head">
+          <b>${esc(a.parcel_name)}</b>
+          <span class="badge">${esc(a.stuck ? "Застряла?" : a.status_name)}</span>
+          <div class="wrap">
+            ${item("menu", "⋮", 'class="dots" aria-label="Меню посылки"')}
+            ${this._menu === number ? this._parcelMenu() : ""}
+          </div>
+        </div>
+        <div class="sub">${esc(info)}</div>
+        <div class="bar"><div style="width:${Number(a.progress)}%"></div></div>
+        ${history}
+      </div>`;
+  }
+
+  _archiveList(archive) {
+    if (!this._archive) return "";
+    const rows = archive.map((p) => `
+      <div class="row" data-number="${esc(p.number)}" data-archived="1">
+        <div class="head">
+          <b>${esc(p.name)}</b>
+          ${item("remove", "Удалить")}
+        </div>
+        <div class="sub">${esc(p.number)} · получена ${esc(when(p.delivered_at))}</div>
+      </div>`).join("");
+    return `<div class="row"><b>Архив</b></div>${rows || '<div class="note">Архив пуст</div>'}`;
+  }
+
   _render() {
-    const parcels = Object.values(this._hass.states)
+    const states = Object.values(this._hass.states);
+    const parcels = states
       .filter((s) => s.attributes.parcel_tracker)
       .sort((a, b) => b.attributes.progress - a.attributes.progress);
+    const archive = states.find((s) => s.attributes.parcel_tracker_summary)
+      ?.attributes.archive || [];
     const inTransit = parcels.filter((s) => s.state !== "delivered").length;
-    this.shadowRoot.querySelector("h2").textContent =
-      `📦 ${this._config.title || "Посылки"} · ${inTransit} в пути`;
-    this.shadowRoot.getElementById("list").innerHTML = parcels
-      .map((s) => {
-        const a = s.attributes;
-        const info = [a.location, a.last_event, when(a.last_event_time)]
-          .filter(Boolean).join(" · ") || a.hint || "Данных пока нет";
-        const history = this._open.has(a.tracking_number)
-          ? `<ul>${a.events
-              .map((e) => `<li>${esc(when(e.time))} — ${esc(e.location)} ${esc(e.text)}</li>`)
-              .join("")}</ul>${a.url
-              ? `<p><a href="${esc(a.url)}" target="_blank" rel="noreferrer">Открыть на сайте Cainiao</a></p>`
-              : ""}<button type="button">Удалить</button>`
-          : "";
-        return `
-          <div class="row ${s.state === "problem" ? "problem" : ""}"
-               data-number="${esc(a.tracking_number)}">
-            <div class="head">
-              <b>${esc(a.parcel_name)}</b>
-              <span class="badge">${esc(a.stuck ? "Застряла?" : a.status_name)}</span>
-            </div>
-            <div class="sub">${esc(info)}</div>
-            <div class="bar"><div style="width:${Number(a.progress)}%"></div></div>
-            ${history}
-          </div>`;
-      })
-      .join("");
+    const title = `📦 ${this._config.title || "Посылки"} · ${inTransit} в пути`;
+    const top = this._topMenu(archive.length);
+    const list = parcels.map((s) => this._row(s)).join("") + this._archiveList(archive);
+    // HA calls this on every state change anywhere: redraw only real changes.
+    if (title + top + list === this._shown) return;
+    this._shown = title + top + list;
+    this.shadowRoot.querySelector("h2").textContent = title;
+    this.shadowRoot.getElementById("top").innerHTML = top;
+    this.shadowRoot.getElementById("list").innerHTML = list;
   }
 }
 
@@ -136,13 +265,7 @@ class ParcelTrackerPanel extends HTMLElement {
     this._update();
   }
 
-  set narrow(narrow) {
-    this._narrow = narrow;
-    this._update();
-  }
-
   _update() {
-    if (!this._hass) return;
     if (!this.shadowRoot) {
       const root = this.attachShadow({ mode: "open" });
       root.innerHTML = `
@@ -155,15 +278,23 @@ class ParcelTrackerPanel extends HTMLElement {
             background: var(--app-header-background-color);
             color: var(--app-header-text-color);
             border-bottom: 1px solid var(--divider-color); }
+          header button { font: inherit; font-size: 24px; padding: 4px 10px;
+            border: none; background: none; color: inherit; cursor: pointer; }
           main { max-width: 640px; margin: 0 auto; padding: 16px; }
         </style>
-        <header><ha-menu-button></ha-menu-button><span>Посылки</span></header>
+        <header>
+          <button type="button" aria-label="Боковое меню">☰</button>
+          <span>Посылки</span>
+        </header>
         <main><parcel-tracker-card></parcel-tracker-card></main>`;
+      // Home Assistant opens or collapses its sidebar on this event.
+      root.querySelector("header button").addEventListener("click", () =>
+        this.dispatchEvent(
+          new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true })
+        )
+      );
       root.querySelector("parcel-tracker-card").setConfig({});
     }
-    const menu = this.shadowRoot.querySelector("ha-menu-button");
-    menu.hass = this._hass;
-    menu.narrow = this._narrow;
     this.shadowRoot.querySelector("parcel-tracker-card").hass = this._hass;
   }
 }
@@ -173,5 +304,5 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: "parcel-tracker-card",
   name: "Трекер посылок",
-  description: "Список посылок и форма добавления",
+  description: "Список посылок, архив и форма добавления",
 });
