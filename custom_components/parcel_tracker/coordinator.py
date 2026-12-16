@@ -1,0 +1,236 @@
+"""Parcel storage, polling schedule, status changes and adapter health."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+from datetime import datetime, timedelta
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from .adapters import ADAPTERS
+from .const import (
+    CONF_ARCHIVE_DAYS,
+    CONF_STUCK_DAYS,
+    DEFAULT_ARCHIVE_DAYS,
+    DEFAULT_STUCK_DAYS,
+    DOMAIN,
+    EVENT_STATUS_CHANGED,
+    HEALTH_ERROR_HOURS,
+    INTERVAL_DELIVERY,
+    INTERVAL_NORMAL,
+    STATUS_RU,
+    TICK_MINUTES,
+    Status,
+)
+from .detector import clean_number, detect
+from .models import Event
+from .timeline import current_status, merge
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
+    """data = {number: parcel dict}, saved to .storage/parcel_tracker."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=timedelta(minutes=TICK_MINUTES),
+        )
+        self.stuck_days = entry.options.get(CONF_STUCK_DAYS, DEFAULT_STUCK_DAYS)
+        self.archive_days = entry.options.get(CONF_ARCHIVE_DAYS, DEFAULT_ARCHIVE_DAYS)
+        session = async_get_clientsession(hass)
+        self.adapters = {cls.id: cls(session) for cls in ADAPTERS}
+        self.health = {
+            key: {"last_success": None, "failing_since": None, "last_error": None}
+            for key in self.adapters
+        }
+        self.parcels: dict[str, dict] = {}
+        self._store: Store = Store(hass, 1, DOMAIN)
+        self._lock = asyncio.Lock()
+
+    async def async_load(self) -> None:
+        self.parcels = (await self._store.async_load() or {}).get("parcels", {})
+
+    async def _save(self) -> None:
+        await self._store.async_save({"parcels": self.parcels})
+
+    def _get(self, number: str) -> dict:
+        parcel = self.parcels.get(clean_number(number))
+        if parcel is None:
+            raise ServiceValidationError(f"Посылка {number} не найдена")
+        return parcel
+
+    async def async_add(
+        self, number: str, name: str | None, phone: str | None, alt_number: str | None
+    ) -> None:
+        """Add a parcel, or update the fields of an existing one."""
+        number = clean_number(number)
+        if not number.isalnum() or not 8 <= len(number) <= 30:
+            raise ServiceValidationError("Трек-номер: 8–30 латинских букв и цифр")
+        detection = detect(number)
+        parcel = self.parcels.get(number) or {
+            "number": number,
+            "name": number,
+            "added": dt_util.utcnow().isoformat(),
+            "events": [],
+            "status": Status.PENDING,
+            "stuck": False,
+            "delivered_at": None,
+        }
+        parcel.update(carrier=detection.carrier, hint=detection.hint, archived=False)
+        if name:
+            parcel["name"] = name
+        if phone:
+            parcel["phone"] = phone
+        if alt_number:
+            parcel["alt_number"] = clean_number(alt_number)
+        parcel["next_check"] = None
+        self.parcels[number] = parcel
+        await self._save()
+        self.async_set_updated_data(self.parcels)
+
+    async def async_remove(self, number: str) -> None:
+        del self.parcels[self._get(number)["number"]]
+        await self._save()
+        self.async_set_updated_data(self.parcels)
+
+    async def async_set_status(self, number: str, status: str, text: str | None) -> None:
+        """Manual event, for sources that cannot be polled."""
+        parcel = self._get(number)
+        status = Status(status)
+        event = Event(dt_util.utcnow(), text or STATUS_RU[status], "manual", status=status)
+        self._apply(parcel, [event])
+        await self._save()
+        self.async_set_updated_data(self.parcels)
+
+    async def async_force_refresh(self, number: str | None = None) -> None:
+        targets = [self._get(number)] if number else self.parcels.values()
+        for parcel in targets:
+            parcel["next_check"] = None
+        await self.async_refresh()
+
+    async def _async_update_data(self) -> dict[str, dict]:
+        async with self._lock:
+            now = dt_util.utcnow()
+            due = [
+                p for p in self.parcels.values()
+                if not p["archived"]
+                and p["status"] != Status.DELIVERED
+                and (not p["next_check"]
+                     or datetime.fromisoformat(p["next_check"]) <= now)
+            ]
+            found: dict[str, list[Event]] = {p["number"]: [] for p in due}
+            for key, adapter in self.adapters.items():
+                wanted: dict[str, str | None] = {}
+                owners: dict[str, str] = {}
+                for parcel in due:
+                    for code in (parcel["number"], parcel.get("alt_number")):
+                        if code and key in detect(code).adapters:
+                            wanted[code] = parcel.get("phone")
+                            owners[code] = parcel["number"]
+                if not wanted:
+                    continue
+                try:
+                    results, error = await adapter.fetch_many(wanted)
+                except Exception as err:  # one broken adapter must not stop others
+                    _LOGGER.exception("Адаптер %s упал", key)
+                    results, error = {}, repr(err)
+                for code, events in results.items():
+                    if code in owners:
+                        found[owners[code]].extend(events)
+                self._update_health(key, error, now)
+
+            for parcel in due:
+                if self.parcels.get(parcel["number"]) is not parcel:
+                    continue  # removed while we were polling
+                self._apply(parcel, found[parcel["number"]])
+                base, jitter = (
+                    INTERVAL_DELIVERY
+                    if parcel["status"] == Status.DELIVERY
+                    else INTERVAL_NORMAL
+                )
+                minutes = base + random.uniform(-jitter, jitter)
+                parcel["next_check"] = (now + timedelta(minutes=minutes)).isoformat()
+
+            self._housekeeping(now)
+            await self._save()
+            return self.parcels
+
+    def _apply(self, parcel: dict, new: list[Event]) -> None:
+        events = merge((Event.from_dict(e) for e in parcel["events"]), new)
+        now = dt_util.utcnow()
+        status, stuck = current_status(
+            events, datetime.fromisoformat(parcel["added"]), now, self.stuck_days
+        )
+        parcel["events"] = [e.as_dict() for e in events]
+        old = parcel["status"]
+        parcel["status"], parcel["stuck"] = status.value, stuck
+        if status is Status.DELIVERED and not parcel["delivered_at"]:
+            parcel["delivered_at"] = now.isoformat()
+        if old == status:
+            return
+        last = events[-1] if events else None
+        self.hass.bus.async_fire(
+            EVENT_STATUS_CHANGED,
+            {
+                "number": parcel["number"],
+                "name": parcel["name"],
+                "old_status": str(old),
+                "new_status": status.value,
+                "status_name": STATUS_RU[status],
+                "text": last.text if last else "",
+                "location": last.location if last else "",
+                "stuck": stuck,
+            },
+        )
+
+    def _housekeeping(self, now: datetime) -> None:
+        for parcel in self.parcels.values():
+            if parcel["archived"]:
+                continue
+            if parcel["status"] != Status.DELIVERED:
+                self._apply(parcel, [])  # "stuck" depends on time, not on polls
+            elif parcel["delivered_at"] and now - datetime.fromisoformat(
+                parcel["delivered_at"]
+            ) >= timedelta(days=self.archive_days):
+                parcel["archived"] = True
+
+    def _update_health(self, key: str, error: str | None, now: datetime) -> None:
+        health = self.health[key]
+        issue = f"adapter_{key}"
+        if error is None:
+            health.update(last_success=now, failing_since=None, last_error=None)
+            ir.async_delete_issue(self.hass, DOMAIN, issue)
+            return
+        _LOGGER.warning("Источник %s: %s", key, error)
+        health["last_error"] = error
+        health["failing_since"] = health["failing_since"] or now
+        if self.is_failing(key):
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="adapter_failing",
+                translation_placeholders={"name": self.adapters[key].name, "error": error},
+            )
+
+    def is_failing(self, key: str) -> bool:
+        since = self.health[key]["failing_since"]
+        return bool(since) and dt_util.utcnow() - since >= timedelta(
+            hours=HEALTH_ERROR_HOURS
+        )

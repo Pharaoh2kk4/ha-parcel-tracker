@@ -1,0 +1,21 @@
+blueprint:
+  name: "Посылки: уведомление о смене статуса"
+  description: Push в приложение HA, Telegram или любое другое действие.
+  domain: automation
+  input:
+    actions:
+      name: Что сделать
+      description: "Используйте переменные {{ title }} и {{ message }}."
+      selector:
+        action:
+mode: queued
+max: 20
+triggers:
+  - trigger: event
+    event_type: parcel_tracker_status_changed
+actions:
+  - variables:
+      data: "{{ trigger.event.data }}"
+      title: "📦 {{ data.name }}: {{ 'застряла?' if data.stuck else data.status_name }}"
+      message: "{{ [data.location, data.text] | select | join(' · ') or data.number }}"
+  - sequence: !input actions

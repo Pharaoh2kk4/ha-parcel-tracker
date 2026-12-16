@@ -1,0 +1,78 @@
+"""Pure logic tests with made-up responses in the carriers' formats."""
+
+from datetime import datetime, timedelta, timezone
+
+from custom_components.parcel_tracker.adapters import cainiao, uzpost
+from custom_components.parcel_tracker.const import Status
+from custom_components.parcel_tracker.detector import detect
+from custom_components.parcel_tracker.models import Event
+from custom_components.parcel_tracker.normalizer import normalize
+from custom_components.parcel_tracker.timeline import current_status, merge
+
+NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
+
+
+def event(days_ago, status, text="x"):
+    return Event(NOW - timedelta(days=days_ago), text, "t", status=status)
+
+
+def test_detector():
+    assert detect("lp 001 234 567 890 12").adapters == ("cainiao",)
+    assert detect("CC123456789UZ").adapters == ("uzpost",)
+    assert detect("RB123456789CN").adapters == ("cainiao", "uzpost")
+    assert detect("SF1234567890123").carrier == "sf_express"
+    assert detect("123456789012").hint
+
+
+def test_normalizer():
+    assert normalize("GTMS_SIGNED", "") is Status.DELIVERED
+    assert normalize("", "Send item to customs") is Status.CUSTOMS
+    assert normalize("", "Return item from customs") is Status.IN_TRANSIT
+    assert normalize("", "到达海关") is Status.CUSTOMS
+    assert normalize("", "Unsuccessful delivery") is Status.PROBLEM
+    assert normalize("", "Item out for physical delivery") is Status.DELIVERY
+    assert normalize("", "Final delivery") is Status.DELIVERED
+    assert normalize("", "Posting/collection") is Status.ACCEPTED
+    assert normalize("", "Принято в ОПС") is Status.ACCEPTED
+    assert normalize("", "qwerty") is None
+
+
+def test_cainiao_parse():
+    assert cainiao.parse({"mailNo": "x", "status": "SELLER_PREPARING",
+                          "detailList": []}) == []
+    events = cainiao.parse({"detailList": [
+        {"time": 1_797_000_000_000, "standerdDesc": "Departed", "actionCode": "LH_DEPART"},
+        {"desc": "no time"},
+    ]})
+    assert [e.status for e in events] == [Status.IN_TRANSIT]
+
+
+def test_uzpost_parse_both_shapes():
+    ips = [{"OperationalMailitems": {"TMailitemInfoFromScanning": [{"Events": {
+        "TMailitemEventScanning": [{
+            "LocalDateTime": "2026-12-15T09:40:00",
+            "IPSEventType": {"Name": "Final delivery"},
+            "EventOffice": {"Name": "Tashkent"},
+        }]}}]}}]
+    [item] = uzpost.parse(ips)
+    assert (item.status, item.location) == (Status.DELIVERED, "Tashkent")
+    assert item.time.utcoffset() == timedelta(hours=5)
+
+    local = {"header": None, "gdeposilka": None, "shipox": {"data": {"list": [
+        {"date": "2026-12-15T10:00:00Z", "status_ru": "Передано курьеру"}]}}}
+    assert [e.status for e in uzpost.parse(local)] == [Status.DELIVERY]
+    assert uzpost.parse({"header": None, "shipox": None, "gdeposilka": None}) == []
+
+
+def test_timeline():
+    old = [event(3, Status.ACCEPTED, "a")]
+    merged = merge(old, [event(3, Status.ACCEPTED, "a"), event(1, Status.CUSTOMS, "b")])
+    assert len(merged) == 2
+    added = NOW - timedelta(days=30)
+    assert current_status(merged, added, NOW, 14) == (Status.CUSTOMS, False)
+    assert current_status([event(20, Status.IN_TRANSIT)], added, NOW, 14) == (
+        Status.PROBLEM, True)
+    assert current_status([], NOW, NOW, 14) == (Status.PENDING, False)
+    done = [event(40, Status.DELIVERED), event(30, Status.IN_TRANSIT)]
+    assert current_status(done, added, NOW, 14) == (Status.DELIVERED, False)
+    assert Event.from_dict(merged[0].as_dict()) == merged[0]

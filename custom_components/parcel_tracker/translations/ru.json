@@ -1,0 +1,104 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Трекер посылок",
+        "description": "Ключи и аккаунты не нужны."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Настройки",
+        "data": {
+          "stuck_days": "Дней без движения до тревоги",
+          "archive_days": "Через сколько дней после получения убрать в архив"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "parcel": {
+        "state": {
+          "pending": "Ожидает",
+          "accepted": "Принята",
+          "in_transit": "В пути",
+          "customs": "Таможня",
+          "delivery": "Доставка",
+          "delivered": "Получена",
+          "problem": "Проблема"
+        }
+      }
+    }
+  },
+  "issues": {
+    "adapter_failing": {
+      "title": "Источник «{name}» не отвечает",
+      "description": "Больше суток ошибка: {error}. Проверьте обновление интеграции в HACS."
+    }
+  },
+  "services": {
+    "add": {
+      "name": "Добавить посылку",
+      "description": "Начать отслеживать номер",
+      "fields": {
+        "number": {
+          "name": "Трек-номер",
+          "description": "Трек-номер"
+        },
+        "name": {
+          "name": "Название",
+          "description": "Название"
+        },
+        "phone": {
+          "name": "Телефон",
+          "description": "Телефон"
+        },
+        "alt_number": {
+          "name": "Второй номер (местный)",
+          "description": "Второй номер (местный)"
+        }
+      }
+    },
+    "remove": {
+      "name": "Удалить посылку",
+      "description": "Удалить вместе с историей",
+      "fields": {
+        "number": {
+          "name": "Трек-номер",
+          "description": "Трек-номер"
+        }
+      }
+    },
+    "refresh": {
+      "name": "Обновить",
+      "description": "Опросить перевозчиков сейчас",
+      "fields": {
+        "number": {
+          "name": "Трек-номер",
+          "description": "Трек-номер"
+        }
+      }
+    },
+    "set_status": {
+      "name": "Задать статус",
+      "description": "Ручной статус",
+      "fields": {
+        "number": {
+          "name": "Трек-номер",
+          "description": "Трек-номер"
+        },
+        "status": {
+          "name": "Статус",
+          "description": "Статус"
+        },
+        "text": {
+          "name": "Комментарий",
+          "description": "Комментарий"
+        }
+      }
+    }
+  }
+}

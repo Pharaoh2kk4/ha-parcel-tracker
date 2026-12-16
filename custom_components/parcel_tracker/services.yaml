@@ -1,0 +1,21 @@
+add:
+  fields:
+    number: {required: true, example: "LP00123456789012", selector: {text: }}
+    name: {selector: {text: }}
+    phone: {selector: {text: }}
+    alt_number: {selector: {text: }}
+remove:
+  fields:
+    number: {required: true, selector: {text: }}
+refresh:
+  fields:
+    number: {selector: {text: }}
+set_status:
+  fields:
+    number: {required: true, selector: {text: }}
+    status:
+      required: true
+      selector:
+        select:
+          options: [pending, accepted, in_transit, customs, delivery, delivered, problem]
+    text: {selector: {text: }}
