@@ -1,4 +1,4 @@
-# Трекер посылок для Home Assistant
+# ha-parcel-tracker — где моя посылка (Home Assistant)
 
 Посылки из Китая в Узбекистан без 17TRACK, ключей API и подписок.
 Весь Python-код работает **внутри Home Assistant**, отдельный сервер не нужен.
@@ -21,7 +21,7 @@
 Без HACS: скопировать `custom_components/parcel_tracker` в
 `config/custom_components/` и перезапустить HA.
 
-## Использование
+## Настройка и использование
 
 Действия: `parcel_tracker.add`, `remove`, `refresh`, `set_status`.
 
@@ -36,6 +36,19 @@ data:
 Уведомления: импортируйте blueprint
 `blueprints/automation/parcel_tracker/notify.yaml`
 (Настройки → Автоматизации → Шаблоны → Импортировать, ссылка на файл в GitHub).
+
+## Что где лежит
+
+| Путь | Что там |
+|---|---|
+| `custom_components/parcel_tracker/` | сама интеграция (эту структуру требует HACS) |
+| `…/adapters/` | по файлу на перевозчика |
+| `…/coordinator.py` | расписание, история, события |
+| `…/detector.py`, `normalizer.py`, `timeline.py` | номер → перевозчик, статусы, склейка истории |
+| `…/frontend/` | карточка на панели |
+| `blueprints/` | шаблон автоматизации уведомлений |
+| `tools/check.py` | проверка номера без Home Assistant |
+| `tests/` | тесты |
 
 ## Что пока не сделано
 
@@ -53,7 +66,7 @@ py -3.14 -m venv .venv
 ```
 
 ```powershell
-.venv\Scripts\python -m pip install aiohttp pytest
+.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
 ```powershell

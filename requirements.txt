@@ -1,0 +1,3 @@
+# для тестов и tools/check.py; в Home Assistant всё нужное уже есть
+aiohttp==3.14.5
+pytest==9.2.0
