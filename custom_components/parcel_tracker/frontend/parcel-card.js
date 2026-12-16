@@ -24,7 +24,7 @@ class ParcelTrackerCard extends HTMLElement {
     this._open = new Set();
     this._menu = null; // "top" or a tracking number
     this._picking = false; // status list inside a parcel menu
-    this._archive = false;
+    this._archive = true; // shown from the start, the menu can hide it
     this._shown = "";
   }
 
@@ -46,6 +46,10 @@ class ParcelTrackerCard extends HTMLElement {
         ha-card { display: block; padding: 16px; }
         .title { display: flex; justify-content: space-between; align-items: center; }
         h2 { margin: 0 0 8px; font-size: 1.2em; }
+        h3 { margin: 0 0 4px; font-size: 1em; }
+        .section { border-top: 2px solid var(--divider-color);
+          margin-top: 12px; padding-top: 12px; }
+        h3 + .row, h3 + .note { border-top: none; }
         .row { border-top: 1px solid var(--divider-color); padding: 10px 0; }
         .head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
         .head b { flex: 1; overflow-wrap: anywhere; }
@@ -76,7 +80,8 @@ class ParcelTrackerCard extends HTMLElement {
       <ha-card>
         <div class="title"><h2></h2><div id="top" class="wrap"></div></div>
         <div id="list"></div>
-        <form>
+        <form class="section">
+          <h3>Добавить посылку</h3>
           <input name="number" placeholder="Трек-номер *" required>
           <input name="name" placeholder="Название">
           <input name="phone" placeholder="Телефон (необязательно)">
@@ -233,7 +238,8 @@ class ParcelTrackerCard extends HTMLElement {
         </div>
         <div class="sub">${esc(p.number)} · получена ${esc(when(p.delivered_at))}</div>
       </div>`).join("");
-    return `<div class="row"><b>Архив</b></div>${rows || '<div class="note">Архив пуст</div>'}`;
+    return `<div class="section"><h3>Архив (${archive.length})</h3>${
+      rows || '<div class="note">Архив пуст</div>'}</div>`;
   }
 
   _render() {
@@ -246,7 +252,10 @@ class ParcelTrackerCard extends HTMLElement {
     const inTransit = parcels.filter((s) => s.state !== "delivered").length;
     const title = `📦 ${this._config.title || "Посылки"} · ${inTransit} в пути`;
     const top = this._topMenu(archive.length);
-    const list = parcels.map((s) => this._row(s)).join("") + this._archiveList(archive);
+    const active = parcels.map((s) => this._row(s)).join("") ||
+      '<div class="note">Нет активных посылок</div>';
+    const list = `<div class="section"><h3>Активные (${parcels.length})</h3>${active}</div>` +
+      this._archiveList(archive);
     // HA calls this on every state change anywhere: redraw only real changes.
     if (title + top + list === this._shown) return;
     this._shown = title + top + list;
