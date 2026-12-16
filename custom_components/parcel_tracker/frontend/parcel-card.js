@@ -128,6 +128,47 @@ class ParcelTrackerCard extends HTMLElement {
 }
 
 customElements.define("parcel-tracker-card", ParcelTrackerCard);
+
+// Full page for the sidebar: a header with the menu button and the same card.
+class ParcelTrackerPanel extends HTMLElement {
+  set hass(hass) {
+    this._hass = hass;
+    this._update();
+  }
+
+  set narrow(narrow) {
+    this._narrow = narrow;
+    this._update();
+  }
+
+  _update() {
+    if (!this._hass) return;
+    if (!this.shadowRoot) {
+      const root = this.attachShadow({ mode: "open" });
+      root.innerHTML = `
+        <style>
+          :host { display: block; min-height: 100vh;
+            background: var(--primary-background-color);
+            color: var(--primary-text-color); }
+          header { display: flex; align-items: center; gap: 12px; height: 56px;
+            padding: 0 12px; font-size: 20px;
+            background: var(--app-header-background-color);
+            color: var(--app-header-text-color);
+            border-bottom: 1px solid var(--divider-color); }
+          main { max-width: 640px; margin: 0 auto; padding: 16px; }
+        </style>
+        <header><ha-menu-button></ha-menu-button><span>Посылки</span></header>
+        <main><parcel-tracker-card></parcel-tracker-card></main>`;
+      root.querySelector("parcel-tracker-card").setConfig({});
+    }
+    const menu = this.shadowRoot.querySelector("ha-menu-button");
+    menu.hass = this._hass;
+    menu.narrow = this._narrow;
+    this.shadowRoot.querySelector("parcel-tracker-card").hass = this._hass;
+  }
+}
+
+customElements.define("parcel-tracker-panel", ParcelTrackerPanel);
 window.customCards = window.customCards || [];
 window.customCards.push({
   type: "parcel-tracker-card",

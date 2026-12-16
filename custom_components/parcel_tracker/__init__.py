@@ -6,8 +6,9 @@ from pathlib import Path
 
 import voluptuous as vol
 
-from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.frontend import add_extra_js_url, async_remove_panel
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -20,7 +21,8 @@ from .coordinator import ParcelCoordinator
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.0"
+CARD_VERSION = "0.1.2"
+PANEL_PATH = "parcel-tracker"
 
 
 def _coordinator(hass: HomeAssistant) -> ParcelCoordinator:
@@ -89,6 +91,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.async_set_updated_data(coordinator.parcels)
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # The sidebar page appears with the integration, nothing to set up by hand.
+    await async_register_panel(
+        hass,
+        frontend_url_path=PANEL_PATH,
+        webcomponent_name="parcel-tracker-panel",
+        sidebar_title="Посылки",
+        sidebar_icon="mdi:package-variant-closed",
+        module_url=f"{CARD_URL}?v={CARD_VERSION}",
+    )
     # Poll in the background so a slow carrier does not delay HA startup.
     entry.async_create_background_task(
         hass, coordinator.async_refresh(), f"{DOMAIN}_first_refresh"
@@ -97,4 +108,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        async_remove_panel(hass, PANEL_PATH)
+    return unloaded

@@ -3,12 +3,12 @@
   "name": "Трекер посылок",
   "codeowners": ["@Pharaoh2kk4"],
   "config_flow": true,
-  "dependencies": ["frontend", "http"],
+  "dependencies": ["frontend", "http", "panel_custom"],
   "documentation": "https://github.com/Pharaoh2kk4/ha-parcel-tracker",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/Pharaoh2kk4/ha-parcel-tracker/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.1"
+  "version": "0.1.2"
 }
