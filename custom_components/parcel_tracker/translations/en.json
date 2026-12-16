@@ -14,6 +14,10 @@
         "data": {
           "stuck_days": "Days without movement before alert",
           "archive_days": "Days after delivery before archiving"
+        },
+        "data_description": {
+          "stuck_days": "A parcel with no movement for this long is marked as stuck. Default: 14.",
+          "archive_days": "A delivered parcel leaves the list after this many days. Default: 3."
         }
       }
     }
