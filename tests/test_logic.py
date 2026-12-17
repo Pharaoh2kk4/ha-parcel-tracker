@@ -172,38 +172,66 @@ def test_manual_pages():
     assert sf[0]["note"].endswith("4567") and "SF1234567890123" in sf[0]["url"]
     assert [p["name"] for p in manual_pages("EE123456789CN")] == ["EMS", "China Post"]
     assert manual_pages("LP00123456789012") == []
+    assert [p["name"] for p in manual_pages("LP00123456789012", None, "sf")] == ["SF Express"]
+    assert targets({"number": "LP00123456789012", "source": "sf"}) == [
+        ("LP00123456789012", ("cainiao",))]
 
 
 def test_telegram_only_for_allowed():
-    added, requests = [], []
+    added, requests, refreshed = [], [], []
+    parcel = {
+        "tracking_number": "LP00123456789012", "parcel_name": "Насос",
+        "status_name": "В пути", "stuck": False, "archived": False,
+        "status_history": [{"time": "2026-12-10T10:00:00+05:00", "status_name": "В пути"}],
+        "events": [], "sources": [], "manual": [],
+    }
 
     async def add(number, name):
         added.append((number, name))
+
+    async def refresh(number):
+        refreshed.append(number)
 
     async def changed(request):
         requests.append(request)
 
     access = Access({}, ["1"])
-    bot = Bot(None, "token", access, add, lambda: "список", changed)
+    bot = Bot(None, "token", access, add, lambda: [parcel], refresh, changed)
 
     def say(chat_id, text, kind="private"):
         chat = {"id": chat_id, "type": kind, "first_name": "Ali", "username": "ali"}
-        return asyncio.run(bot.reply_to({"chat": chat, "text": text}))
+        screen = asyncio.run(bot.reply_to({"chat": chat, "text": text}))
+        return screen and screen[0]
 
-    assert "Запрос отправлен" in say(2, "LP00123456789012")
+    def press(chat_id, data):
+        screen = asyncio.run(bot.press(chat_id, data))
+        return screen and screen[0]
+
+    # a stranger gets one answer, then silence, and sees nothing
+    assert "Запрос отправлен" in say(2, "/start")
+    assert say(2, "LP00123456789012") is None and say(2, "📦 Посылки") is None
+    assert press("2", "p:LP00123456789012") is None
+    assert [r for r in requests if r] == ["2"]
+
     assert say(1, "привет").startswith("Пришлите")
-    assert say(1, "/list") == "список"
+    assert say(1, "📦 Посылки") == "Ваши посылки: 1"
+    assert say(1, "🗄 Архив") == "Архив пуст"
+    assert "Статус: В пути" in press("1", "p:LP00123456789012")
+    assert "10.12 10:00 — В пути" in press("1", "h:LP00123456789012")
+    press("1", "r:LP00123456789012")
+    assert refreshed == ["LP00123456789012"]
     assert say(1, "lp00123456789012 Насос") == "Добавил посылку LP00123456789012"
     assert say(1, "LP00123456789012", "group") is None
     assert added == [("LP00123456789012", "Насос")]
-    assert [r for r in requests if r] == ["2"]
-    assert access.listing()[0] == {
-        "id": "2", "name": "Ali", "username": "ali", "allowed": False}
+
     access.decide("2", False)
-    assert say(2, "LP00123456789012") is None
-    assert [row["id"] for row in access.listing()] == ["1"]
+    assert say(2, "/start") is None
+    assert access.listing()[-1]["denied"]
+    access.unblock("2")
+    assert not access.listing()[0]["denied"] and not access.listing()[0]["allowed"]
+    assert say(2, "/list") is None
     access.decide("2", True)
-    assert say(2, "/list") == "список"
+    assert say(2, "/list") == "Ваши посылки: 1"
 
 
 def test_pasted_events():

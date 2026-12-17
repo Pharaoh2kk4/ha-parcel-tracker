@@ -12,15 +12,92 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 
 import aiohttp
+
+from .models import TASHKENT
 
 _LOGGER = logging.getLogger(__name__)
 
 API = "https://api.telegram.org/bot{}/{}"
 _NUMBER = re.compile(r"(?=[A-Z]*[0-9])[A-Z0-9]{8,30}")
 HELP = ("Пришлите трек-номер и, если нужно, название через пробел.\n"
-        "/list — мои посылки")
+        "Кнопки внизу показывают ваши посылки.")
+WAIT = "Запрос отправлен. Дождитесь разрешения в Home Assistant."
+
+PARCELS, ARCHIVE, ADD, HELP_BUTTON = "📦 Посылки", "🗄 Архив", "➕ Добавить", "❓ Помощь"
+KEYBOARD = {"keyboard": [[{"text": PARCELS}, {"text": ARCHIVE}],
+                         [{"text": ADD}, {"text": HELP_BUTTON}]],
+            "resize_keyboard": True, "is_persistent": True}
+COMMANDS = [{"command": "list", "description": "Мои посылки"},
+            {"command": "archive", "description": "Архив"},
+            {"command": "help", "description": "Что умеет бот"}]
+
+# A screen is the text of one message and its buttons.
+Screen = tuple[str, dict | None]
+
+
+def _button(text: str, data: str) -> dict:
+    return {"text": text[:60], "callback_data": data}
+
+
+def _when(value: str | None) -> str:
+    if not value:
+        return ""
+    return datetime.fromisoformat(value).astimezone(TASHKENT).strftime("%d.%m %H:%M")
+
+
+def list_screen(parcels: list[dict], archived: bool) -> Screen:
+    rows = [p for p in parcels if p["archived"] == archived]
+    if not rows:
+        return ("Архив пуст" if archived else "Посылок нет"), None
+    kind = "x" if archived else "a"
+    return (
+        f"{'Архив' if archived else 'Ваши посылки'}: {len(rows)}",
+        {"inline_keyboard": [
+            [_button(f"{p['parcel_name']} — {p['status_name']}",
+                     f"p:{p['tracking_number']}")]
+            for p in rows[:30]
+        ] + [[_button("🔄 Показать заново", f"l:{kind}")]]},
+    )
+
+
+def parcel_screen(p: dict) -> Screen:
+    number = p["tracking_number"]
+    lines = [f"📦 {p['parcel_name']}",
+             f"Статус: {'застряла?' if p['stuck'] else p['status_name']}",
+             f"Номер: {number}"]
+    if p.get("alt_number"):
+        lines.append(f"Новый номер: {p['alt_number']}")
+    last = " · ".join(filter(None, (
+        p.get("location"), p.get("last_event"), _when(p.get("last_event_time")))))
+    lines.append(last or p.get("hint") or "Данных пока нет")
+    if p.get("checked_at"):
+        lines.append(f"Проверено: {_when(p['checked_at'])}")
+    for page in [*p.get("sources", []), *p.get("manual", [])]:
+        lines.append(f"{page['name']}: {page['url']}")
+    buttons = [[_button("📜 История", f"h:{number}")]]
+    if not p["archived"]:
+        buttons[0].append(_button("🔄 Обновить", f"r:{number}"))
+    buttons.append([_button("⬅️ Назад", "l:x" if p["archived"] else "l:a")])
+    return "\n".join(lines), {"inline_keyboard": buttons}
+
+
+def history_screen(p: dict) -> Screen:
+    changes = [f"{_when(h['time'])} — {h['status_name']}" for h in p["status_history"]]
+    events = [
+        f"{_when(e['time'])} {e.get('text_ru') or e['text']}"
+        + (f" ({e['location']})" if e.get("location") else "")
+        for e in p["events"]
+    ]
+    text = "\n".join([
+        f"📜 {p['parcel_name']}", "", "Статусы:", *(changes or ["пока нет"]),
+        "", "События:", *(events or ["пока нет"]),
+    ])
+    if len(text) > 3900:  # Telegram's limit; newest come first
+        text = text[:3900].rsplit("\n", 1)[0] + "\n…"
+    return text, {"inline_keyboard": [[_button("⬅️ Назад", f"p:{p['tracking_number']}")]]}
 
 
 class TelegramError(Exception):
@@ -66,7 +143,8 @@ class Access:
             return False
         self.chats.pop(chat_id, None)
         self.chats[chat_id] = new
-        strangers = [c for c in self.chats if c not in self.allowed]
+        strangers = [c for c, e in self.chats.items()
+                     if c not in self.allowed and not e.get("denied")]
         for gone in strangers[: -self.KEEP]:
             del self.chats[gone]
         return True
@@ -76,20 +154,23 @@ class Access:
         entry["denied"] = not allow
         (self.allowed.add if allow else self.allowed.discard)(chat_id)
 
+    def unblock(self, chat_id: str) -> None:
+        """Back to waiting: access has to be given again."""
+        self.chats[chat_id]["denied"] = False
+        self.allowed.discard(chat_id)
+
     def denied(self, chat_id: str) -> bool:
         return bool(self.chats.get(chat_id, {}).get("denied"))
 
     def listing(self) -> list[dict]:
-        """For the card: waiting requests first, refused ones are left out."""
-        return sorted(
-            (
-                {"id": chat, "name": e["name"], "username": e["username"],
-                 "allowed": chat in self.allowed}
-                for chat, e in self.chats.items()
-                if chat in self.allowed or not e.get("denied")
-            ),
-            key=lambda row: row["allowed"],
-        )
+        """For the card: waiting requests first, blocked chats last."""
+        rows = [
+            {"id": chat, "name": e["name"], "username": e["username"],
+             "allowed": chat in self.allowed,
+             "denied": bool(e.get("denied")) and chat not in self.allowed}
+            for chat, e in self.chats.items()
+        ]
+        return sorted(rows, key=lambda r: (r["denied"], r["allowed"]))
 
 
 class Bot:
@@ -99,17 +180,19 @@ class Bot:
         token: str,
         access: Access,
         add: Callable[[str, str], Awaitable[None]],
-        listing: Callable[[], str],
+        parcels: Callable[[], list[dict]],
+        refresh: Callable[[str], Awaitable[None]],
         changed: Callable[[str | None], Awaitable[None]],
     ) -> None:
         self._session = session
         self._token = token
         self.access = access
         self._add = add
-        self._listing = listing
+        self._parcels = parcels
+        self._refresh = refresh
         self._changed = changed  # called with the id of a new request
 
-    async def reply_to(self, message: dict) -> str | None:
+    async def reply_to(self, message: dict) -> Screen | None:
         """The answer to one incoming message, None to stay silent."""
         chat = message.get("chat") or {}
         if chat.get("type") != "private" or not message.get("text"):
@@ -121,28 +204,84 @@ class Bot:
             waiting = is_new and chat_id not in self.access.allowed
             await self._changed(chat_id if waiting else None)
         if chat_id not in self.access.allowed:
-            if self.access.denied(chat_id):
-                return None
-            return "Запрос отправлен. Дождитесь разрешения в Home Assistant."
+            # One answer to the first message, then silence until allowed.
+            return (WAIT, {"remove_keyboard": True}) if is_new else None
         words = message["text"].split()
-        if words and words[0] == "/list":
-            return self._listing()
-        number = words[0].upper().replace("-", "") if words else ""
-        if not _NUMBER.fullmatch(number):
-            return HELP
+        first = words[0] if words else ""
+        if message["text"] == PARCELS or first == "/list":
+            return list_screen(self._parcels(), False)
+        if message["text"] == ARCHIVE or first == "/archive":
+            return list_screen(self._parcels(), True)
+        number = first.upper().replace("-", "")
+        if message["text"] in (ADD, HELP_BUTTON) or not _NUMBER.fullmatch(number):
+            return HELP, KEYBOARD
         try:
             await self._add(number, " ".join(words[1:]))
         except Exception as err:  # the user must get an answer either way
             _LOGGER.warning("Telegram: посылка не добавлена: %s", err)
-            return f"Не получилось добавить: {err}"
-        return f"Добавил посылку {number}"
+            return f"Не получилось добавить: {err}", None
+        return f"Добавил посылку {number}", KEYBOARD
 
-    async def send(self, chat_id: str, text: str) -> None:
+    async def press(self, chat_id: str, data: str) -> Screen | None:
+        """The screen behind an inline button. Only for allowed chats."""
+        if chat_id not in self.access.allowed:
+            return None
+        action, _, value = data.partition(":")
+        if action == "l":
+            return list_screen(self._parcels(), value == "x")
+        if action == "r":
+            await self._refresh(value)
+        parcel = next(
+            (p for p in self._parcels() if p["tracking_number"] == value), None)
+        if parcel is None:
+            return "Этой посылки больше нет", None
+        return history_screen(parcel) if action == "h" else parcel_screen(parcel)
+
+    async def _call(self, method: str, data: dict) -> None:
         try:
-            await call(self._session, self._token, "sendMessage",
-                       {"chat_id": chat_id, "text": text[:4000]})
+            await call(self._session, self._token, method, data)
         except TelegramError as err:
-            _LOGGER.warning("Telegram: сообщение не отправлено (%s)", err.code)
+            # "not modified" is normal when a screen is shown again
+            if "not modified" not in str(err):
+                _LOGGER.warning("Telegram: %s не выполнен (%s)", method, err.code)
+
+    async def welcome(self, chat_id: str) -> None:
+        """Allowed: open the menu."""
+        await self._call("setMyCommands", {
+            "commands": COMMANDS, "scope": {"type": "chat", "chat_id": chat_id}})
+        await self.send(chat_id, f"Доступ разрешён.\n{HELP}", KEYBOARD)
+
+    async def unblocked(self, chat_id: str) -> None:
+        await self.send(chat_id, f"Вас разблокировали. {WAIT}")
+
+    async def close(self, chat_id: str) -> None:
+        """Refused or revoked: take the menu away."""
+        await self._call("deleteMyCommands",
+                         {"scope": {"type": "chat", "chat_id": chat_id}})
+        await self.send(chat_id, "Доступ закрыт.", {"remove_keyboard": True})
+
+    async def send(self, chat_id: str, text: str, markup: dict | None = None) -> None:
+        data = {"chat_id": chat_id, "text": text[:4000],
+                "link_preview_options": {"is_disabled": True}}
+        if markup:
+            data["reply_markup"] = markup
+        await self._call("sendMessage", data)
+
+    async def _handle(self, update: dict) -> None:
+        if query := update.get("callback_query"):
+            message = query.get("message") or {}
+            chat_id = str((message.get("chat") or {}).get("id"))
+            await self._call("answerCallbackQuery", {"callback_query_id": query["id"]})
+            if screen := await self.press(chat_id, query.get("data") or ""):
+                data = {"chat_id": chat_id, "message_id": message.get("message_id"),
+                        "text": screen[0],
+                        "link_preview_options": {"is_disabled": True}}
+                if screen[1]:
+                    data["reply_markup"] = screen[1]
+                await self._call("editMessageText", data)
+        elif message := update.get("message"):
+            if screen := await self.reply_to(message):
+                await self.send(str(message["chat"]["id"]), *screen)
 
     async def broadcast(self, text: str) -> None:
         for chat_id in list(self.access.allowed):
@@ -156,7 +295,7 @@ class Bot:
                 updates = await call(
                     self._session, self._token, "getUpdates",
                     {"offset": offset, "timeout": 50,
-                     "allowed_updates": ["message"]},
+                     "allowed_updates": ["message", "callback_query"]},
                     timeout=70,
                 )
             except TelegramError as err:
@@ -170,11 +309,7 @@ class Bot:
                 continue
             for update in updates:
                 offset = update["update_id"] + 1
-                message = update.get("message")
-                if not message:
-                    continue
                 try:
-                    if answer := await self.reply_to(message):
-                        await self.send(str(message["chat"]["id"]), answer)
-                except Exception:  # one odd message must not stop the bot
+                    await self._handle(update)
+                except Exception:  # one odd update must not stop the bot
                     _LOGGER.exception("Telegram: сообщение не обработано")

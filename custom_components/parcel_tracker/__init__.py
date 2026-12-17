@@ -31,13 +31,14 @@ from .const import (
 )
 from .coordinator import ParcelCoordinator
 from .detector import CHOICES
+from .sensor import _details
 from .telegram import Access, Bot, TelegramError
 from .telegram import call as tg_call
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.13"
+CARD_VERSION = "0.1.14"
 PANEL_PATH = "parcel-tracker"
 
 
@@ -106,10 +107,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         )
         persistent_notification.async_dismiss(hass, f"{DOMAIN}_tg_{chat_id}")
         await coordinator.telegram["changed"](None)
-        if allow:
-            await coordinator.telegram["send"](
-                chat_id, "Доступ разрешён. Пришлите трек-номер."
-            )
+        await coordinator.telegram["welcome" if allow else "close"](chat_id)
 
     async def telegram_connect(call: ServiceCall) -> None:
         """Connect the bot with this token, an empty one disconnects."""
@@ -134,6 +132,21 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async_register_admin_service(
         hass, DOMAIN, "telegram_connect", telegram_connect,
         vol.Schema({vol.Required("token"): cv.string}),
+    )
+
+    async def telegram_unblock(call: ServiceCall) -> None:
+        coordinator = _coordinator(hass)
+        chat_id = call.data["chat_id"]
+        telegram = coordinator.telegram
+        if not telegram or not telegram["access"].denied(chat_id):
+            raise ServiceValidationError("Заблокированный чат не найден")
+        telegram["access"].unblock(chat_id)
+        await telegram["changed"](None)
+        await telegram["unblocked"](chat_id)
+
+    async_register_admin_service(
+        hass, DOMAIN, "telegram_unblock", telegram_unblock,
+        vol.Schema({vol.Required("chat_id"): cv.string}),
     )
 
     # Only administrators decide who may use the bot.
@@ -189,21 +202,25 @@ async def _start_bot(
         await coordinator.async_add(number, name or None, None, None)
         hass.async_create_task(coordinator.async_refresh())
 
-    def listing() -> str:
-        return "\n".join(
-            f"{p['name']}: {STATUS_RU[Status(p['status'])]}"
+    def parcels() -> list[dict]:
+        return [
+            {**_details(p, coordinator.stuck_days, limit=40), "archived": p["archived"]}
             for p in coordinator.parcels.values()
-            if not p["archived"]
-        ) or "Посылок нет"
+        ]
+
+    async def refresh(number: str) -> None:
+        await coordinator.async_force_refresh(number)
 
     bot = Bot(
         async_get_clientsession(hass), token,
-        access, add, listing, changed,
+        access, add, parcels, refresh, changed,
     )
     coordinator.telegram = {
         "bot": entry.options.get(CONF_TG_USERNAME, ""),
         "access": access,
-        "send": bot.send,
+        "welcome": bot.welcome,
+        "close": bot.close,
+        "unblocked": bot.unblocked,
         "changed": changed,
     }
 

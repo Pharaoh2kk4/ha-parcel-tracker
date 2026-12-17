@@ -8,6 +8,19 @@ const when = (v) =>
 const SOURCES = { manual: "вручную", cainiao: "Cainiao", uzpost: "Почта Узбекистана",
   mkexpress: "MK Express", myeds: "MyEDS" };
 
+const MANUAL = { sf: "SF Express", yunexpress: "YunExpress", ems: "EMS",
+  chinapost: "China Post" };
+
+// A bookmark for the carrier page: the user passes the site's check, clicks it,
+// and the event lines open in Home Assistant. The data travels after "#", which
+// a browser does not send to any server.
+const bookmarklet = (panel) => "javascript:" + encodeURIComponent(
+  `(()=>{const l=document.body.innerText.split("\\n");` +
+  `const d=/20\\d\\d[-/.]\\d|\\d\\.\\d\\d\\.20\\d\\d|[A-Z][a-z]{2} \\d{1,2}, 20\\d\\d/;` +
+  `const t=l.filter((x,i)=>d.test(x)||d.test(l[i-1]||"")).join("\\n").slice(0,6000);` +
+  `if(!t){alert("На странице не видно событий с датами");return}` +
+  `window.open(${JSON.stringify(panel)}+"#parcel-import="+encodeURIComponent(t))})()`);
+
 const STATUSES = { pending: "Ожидает", accepted: "Принята", in_transit: "В пути",
   customs: "Таможня", delivery: "Доставка", delivered: "Получена", problem: "Проблема" };
 
@@ -31,6 +44,7 @@ class ParcelTrackerCard extends HTMLElement {
     this._hass = hass;
     if (!this.shadowRoot) this._build();
     this._render();
+    this._takeImport();
   }
 
   // Built once, so that typing in the form survives state updates.
@@ -70,6 +84,9 @@ class ParcelTrackerCard extends HTMLElement {
         .tabs .tab { border: none; border-bottom: 2px solid transparent; border-radius: 0;
           background: none; padding: 8px 14px; color: var(--secondary-text-color); }
         .tabs .tab.on { border-bottom-color: var(--primary-color); color: var(--primary-color); }
+        .need { margin-top: 6px; padding: 8px 10px; border-radius: 8px; font-size: .9em;
+          border: 1px solid var(--warning-color, #ffa600); }
+        .need a { color: var(--primary-color); }
         textarea { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 8px;
           font: inherit; border-radius: 8px; border: 1px solid var(--divider-color);
           background: var(--card-background-color); color: var(--primary-text-color); }
@@ -124,8 +141,14 @@ class ParcelTrackerCard extends HTMLElement {
           <input name="phone" placeholder="Телефон (необязательно)">
           <select name="carrier" aria-label="Перевозчик">
             <option value="">Перевозчик: определить по номеру</option>
-            ${Object.entries(SOURCES).filter(([id]) => id !== "manual").map(([id, label]) =>
-              `<option value="${id}">${label}</option>`).join("")}
+            <optgroup label="Проверяются сами">
+              ${Object.entries(SOURCES).filter(([id]) => id !== "manual").map(([id, label]) =>
+                `<option value="${id}">${label}</option>`).join("")}
+            </optgroup>
+            <optgroup label="Нужно ваше участие">
+              ${Object.entries(MANUAL).map(([id, label]) =>
+                `<option value="${id}">${label}</option>`).join("")}
+            </optgroup>
           </select>
           <button type="submit">Добавить посылку</button>
         </form>
@@ -193,10 +216,24 @@ class ParcelTrackerCard extends HTMLElement {
   }
 
   _click(event) {
+    if (event.target.closest("[data-manual]")) {
+      const number = event.target.closest("[data-number]")?.dataset.number;
+      if (number) localStorage.setItem("parcel-tracker-manual", number);
+      return;
+    }
+    if (event.target.closest("a.mark")) {
+      event.preventDefault(); // it is meant for the carrier page
+      alert("Перетащите эту кнопку на панель закладок, а нажимайте на сайте перевозчика.");
+      return;
+    }
     const button = event.target.closest("[data-act]");
     const row = event.target.closest("[data-number]");
     const number = row?.dataset.number;
     const chat = event.target.closest("[data-chat]")?.dataset.chat;
+    if (button?.dataset.act === "tg-unblock") {
+      this._call("telegram_unblock", { chat_id: chat });
+      return;
+    }
     if (button && chat) {
       this._call("telegram_access", { chat_id: chat, allow: button.dataset.act === "tg-yes" });
       return;
@@ -381,15 +418,41 @@ class ParcelTrackerCard extends HTMLElement {
   // Official pages that only open in a person's browser.
   _manual(a) {
     // Only while no program source knows the parcel.
-    if ((a.sources || []).some((s) => s.found)) return "";
-    const links = (a.manual || [])
-      .map((p) => `<a href="${esc(p.url)}" target="_blank" rel="noreferrer">${esc(p.name)} ↗</a>${
-        p.note ? ` (${esc(p.note)})` : ""}`)
+    if ((a.sources || []).some((s) => s.found) || !(a.manual || []).length) return "";
+    const links = a.manual
+      .map((p) => `<a href="${esc(p.url)}" data-manual target="_blank" rel="noreferrer">${
+        esc(p.name)} ↗</a>${p.note ? ` (${esc(p.note)})` : ""}`)
       .join(" · ");
-    return links
-      ? `<div class="src">Проверить самому: ${links}</div>${
-          item("paste", "Внести данные с сайта", 'class="toggle"')}`
-      : "";
+    const names = a.manual.map((p) => esc(p.name)).join(", ");
+    const done = (a.events || []).some((e) => e.source === "manual");
+    const title = done
+      ? "Данные внесены с сайта. Чтобы обновить, откройте его снова"
+      : `⚠ Нужно ваше участие: ${names} не отвечает программе`;
+    return `<div class="need"><div>${title}</div>
+      <div>1. Откройте: ${links} и пройдите проверку.</div>
+      <div>2. Нажмите там закладку
+        <a class="mark" href="${esc(bookmarklet(`${location.origin}/parcel-tracker`))}"
+          title="Перетащите на панель закладок">📌 Отправить в HA</a>
+        (один раз перетащите её на панель закладок).</div>
+      ${item("paste", "или вставить текст вручную", 'class="toggle"')}
+    </div>`;
+  }
+
+  // Lines sent by the bookmark: shown in the form, added only on the button.
+  _takeImport() {
+    const mark = "#parcel-import=";
+    if (!location.hash.startsWith(mark)) return;
+    let text = "";
+    try {
+      text = decodeURIComponent(location.hash.slice(mark.length));
+    } catch {
+      return;
+    }
+    const number = localStorage.getItem("parcel-tracker-manual");
+    if (!number || !this._find(number)) return;
+    history.replaceState(null, "", location.pathname);
+    this._openPaste(number);
+    this.shadowRoot.querySelector("#paste textarea").value = text.slice(0, 6000);
   }
 
   // Administrators see who asks for the bot and answer here.
@@ -400,10 +463,11 @@ class ParcelTrackerCard extends HTMLElement {
         <div class="head">
           <b>${esc(c.name)}</b>
           ${c.allowed ? item("tg-no", "Убрать доступ")
-            : `${item("tg-yes", "Да")}${item("tg-no", "Нет")}`}
+            : c.denied ? item("tg-unblock", "Разблокировать")
+              : `${item("tg-yes", "Да")}${item("tg-no", "Нет")}`}
         </div>
         <div class="sub">${c.username ? `@${esc(c.username)} · ` : ""}ID ${esc(c.id)} · ${
-          c.allowed ? "доступ есть" : "просит доступ"}</div>
+          c.allowed ? "доступ есть" : c.denied ? "заблокирован" : "просит доступ"}</div>
       </div>`).join("");
     const link = tg.bot
       ? `<a href="https://t.me/${esc(tg.bot)}" target="_blank" rel="noreferrer">@${esc(tg.bot)} ↗</a>`
@@ -470,7 +534,7 @@ class ParcelTrackerCard extends HTMLElement {
     // Telegram has its own tab, for administrators only.
     const admin = !!this._hass.user?.is_admin;
     const onTg = admin && this._tab === "telegram";
-    const waiting = (tg?.chats || []).filter((c) => !c.allowed).length;
+    const waiting = (tg?.chats || []).filter((c) => !c.allowed && !c.denied).length;
     const tabs = admin ? `<div class="tabs">${[["parcels", "Посылки"],
       ["telegram", `Telegram${waiting ? ` (${waiting})` : ""}`]]
       .map(([id, label]) => item("tab", label,

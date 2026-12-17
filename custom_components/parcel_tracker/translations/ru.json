@@ -171,6 +171,16 @@
           "description": "@BotFather"
         }
       }
+    },
+    "telegram_unblock": {
+      "name": "Разблокировать чат Telegram",
+      "description": "Доступ нужно будет разрешить заново",
+      "fields": {
+        "chat_id": {
+          "name": "ID чата",
+          "description": "ID"
+        }
+      }
     }
   }
 }

@@ -171,6 +171,16 @@
           "description": "@BotFather"
         }
       }
+    },
+    "telegram_unblock": {
+      "name": "Unblock a Telegram chat",
+      "description": "Access has to be given again",
+      "fields": {
+        "chat_id": {
+          "name": "Chat ID",
+          "description": "ID"
+        }
+      }
     }
   }
 }

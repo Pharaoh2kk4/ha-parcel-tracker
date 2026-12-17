@@ -86,7 +86,7 @@ def _details(parcel: dict, stuck_days: int, limit: int = EVENTS_IN_ATTRIBUTES) -
         "manual": [
             page
             for code in filter(None, (parcel["number"], parcel.get("alt_number")))
-            for page in manual_pages(code, parcel.get("phone"))
+            for page in manual_pages(code, parcel.get("phone"), parcel.get("source"))
         ],
         "handoff": parcel.get("handoff"),
         "numbers": parcel.get("numbers", []),

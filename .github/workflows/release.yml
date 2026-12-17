@@ -1,0 +1,22 @@
+name: release
+# Marketplace and HACS show the release number instead of a commit hash.
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/parcel_tracker/manifest.json
+      - .github/workflows/release.yml
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release for the version in manifest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version custom_components/parcel_tracker/manifest.json)
+          gh release view "$version" >/dev/null 2>&1 ||
+            gh release create "$version" --target "$GITHUB_SHA" --title "$version" --generate-notes

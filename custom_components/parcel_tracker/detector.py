@@ -46,12 +46,16 @@ def detect(number: str) -> Detection:
 
 # Carriers the user can pick by hand. A cargo company is asked only when picked:
 # a number is never sent to a company that may have nothing to do with it.
-CHOICES = ("cainiao", "uzpost", "mkexpress", "myeds")
+# These let only a person in: picking one adds its page to the parcel.
+MANUAL = ("sf", "yunexpress", "ems", "chinapost")
+CHOICES = ("cainiao", "uzpost", "mkexpress", "myeds", *MANUAL)
 CARGO = ("mkexpress", "myeds")
 
 
 def _adapters(number: str, choice: str | None) -> tuple[str, ...]:
     found = detect(number).adapters
+    if choice in MANUAL:
+        return found  # the programs still try, in case one of them knows it
     if choice in CARGO:
         # The shop's number is followed in China too, up to the cargo warehouse.
         return (choice,) if choice in found else (*found, choice)
@@ -71,25 +75,34 @@ def targets(parcel: dict) -> list[tuple[str, tuple[str, ...]]]:
     return pairs
 
 
-_EMS = "https://items.ems.post/api/publicTracking/track?language=EN&itemId={}"
+# key: (name, page of one number, number shape that offers it by itself)
+_PAGES = {
+    "sf": ("SF Express",
+           "https://www.sf-express.com/chn/en/waybill/waybill-detail/{}",
+           r"SF\d{10,15}"),
+    "yunexpress": ("YunExpress",
+                   "https://www.yuntrack.com/parcelTracking?id={}",
+                   r"YT\d{16}"),
+    "ems": ("EMS",
+            "https://items.ems.post/api/publicTracking/track?language=EN&itemId={}",
+            r"E[A-Z]\d{9}[A-Z]{2}"),
+    "chinapost": ("China Post", "https://www.ems.com.cn/qps/yjcx/",
+                  r"[A-Z]{2}\d{9}CN"),
+}
 
 
-def manual_pages(number: str, phone: str | None = None) -> list[dict[str, str]]:
+def manual_pages(
+    number: str, phone: str | None = None, choice: str | None = None
+) -> list[dict[str, str]]:
     """Official pages a person can open, but a program is not let into."""
     pages: list[dict[str, str]] = []
-    if re.fullmatch(r"SF\d{10,15}", number):
-        digits = re.sub(r"\D", "", phone or "")[-4:]
-        pages.append({
-            "name": "SF Express",
-            "url": f"https://www.sf-express.com/chn/en/waybill/waybill-detail/{number}",
-            "note": f"спросит последние 4 цифры телефона: {digits}" if digits
-                    else "спросит последние 4 цифры телефона",
-        })
-    if re.fullmatch(r"YT\d{16}", number):
-        pages.append({"name": "YunExpress",
-                      "url": f"https://www.yuntrack.com/parcelTracking?id={number}"})
-    if re.fullmatch(r"E[A-Z]\d{9}[A-Z]{2}", number):
-        pages.append({"name": "EMS", "url": _EMS.format(number)})
-    if re.fullmatch(r"[A-Z]{2}\d{9}CN", number):
-        pages.append({"name": "China Post", "url": "https://www.ems.com.cn/qps/yjcx/"})
+    for key, (name, url, shape) in _PAGES.items():
+        if key != choice and not re.fullmatch(shape, number):
+            continue
+        page = {"name": name, "url": url.format(number)}
+        if key == "sf":
+            digits = re.sub(r"\D", "", phone or "")[-4:]
+            page["note"] = "спросит последние 4 цифры телефона" + (
+                f": {digits}" if digits else "")
+        pages.append(page)
     return pages
