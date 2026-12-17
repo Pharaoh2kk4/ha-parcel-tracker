@@ -17,11 +17,12 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN, Status
 from .coordinator import ParcelCoordinator
+from .detector import CHOICES
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.9"
+CARD_VERSION = "0.1.11"
 PANEL_PATH = "parcel-tracker"
 
 
@@ -40,6 +41,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             call.data.get("name"),
             call.data.get("phone"),
             call.data.get("alt_number"),
+            call.data.get("carrier"),
         )
         hass.async_create_task(coordinator.async_refresh())
 
@@ -62,6 +64,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             vol.Optional("name"): cv.string,
             vol.Optional("phone"): cv.string,
             vol.Optional("alt_number"): cv.string,
+            vol.Optional("carrier"): vol.In(["auto", *CHOICES]),
         }),
     )
     hass.services.async_register(DOMAIN, "remove", remove, vol.Schema(number))

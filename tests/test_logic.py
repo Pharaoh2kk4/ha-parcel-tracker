@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from custom_components.parcel_tracker.adapters import cainiao, uzpost
+from custom_components.parcel_tracker.adapters import cainiao, mkexpress, myeds, uzpost
 from custom_components.parcel_tracker.detector import targets
 from custom_components.parcel_tracker.translate import russian
 from custom_components.parcel_tracker.const import Status
@@ -145,11 +145,24 @@ def test_handoff_keeps_old_numbers():
         ("LP00123456789012", "RB123456789CN"), ("RB123456789CN", "CC123456789UZ")]
 
 
-def test_other_source_when_first_does_not_answer():
-    parcel = {"number": "LP00123456789012"}
-    assert targets(parcel) == [("LP00123456789012", ("cainiao",))]
-    assert targets(parcel, {"LP00123456789012"}) == [
-        ("LP00123456789012", ("cainiao", "uzpost"))]
+def test_cargo_only_when_picked():
+    assert targets({"number": "YT2400000000000000"}) == [("YT2400000000000000", ("cainiao",))]
+    assert targets({"number": "YT2400000000000000", "source": "mkexpress"}) == [
+        ("YT2400000000000000", ("cainiao", "mkexpress"))]
+    assert targets({"number": "MYEDS123456"}) == [("MYEDS123456", ("myeds",))]
+    assert targets({"number": "AB123456789CN", "source": "uzpost"}) == [
+        ("AB123456789CN", ("uzpost",))]
+
+
+def test_cargo_answers():
+    mk = mkexpress.parse({"status": 3, "updated_at": "2026-12-10T12:00:00+05:00",
+                          "branch": {"name_ru": "Чиланзар"}})
+    assert (mk[0].status, mk[0].location) == (Status.CUSTOMS, "Чиланзар")
+    assert mkexpress.parse({"status": None, "updated_at": "2026-12-10T12:00:00"}) == []
+    eds = myeds.parse({"success": True, "date": "01.12.2026", "flight": "A12",
+                       "is_in_tashkent": True, "tashkent_date": "09.12.2026"})
+    assert [e.status for e in eds] == [
+        Status.ACCEPTED, Status.IN_TRANSIT, Status.DELIVERY]
 
 
 def test_timeline():

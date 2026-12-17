@@ -4,6 +4,10 @@ add:
     name: {selector: {text: }}
     phone: {selector: {text: }}
     alt_number: {selector: {text: }}
+    carrier:
+      selector:
+        select:
+          options: [auto, cainiao, uzpost, mkexpress, myeds]
 remove:
   fields:
     number: {required: true, selector: {text: }}

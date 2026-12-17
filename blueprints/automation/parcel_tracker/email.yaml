@@ -1,0 +1,44 @@
+blueprint:
+  name: "Посылки: номера из писем"
+  description: >
+    Берёт трек-номера из новых писем и добавляет посылки. Нужна интеграция IMAP.
+    Номера из одних цифр не берутся, чтобы не спутать их с номерами заказов.
+  domain: automation
+  input:
+    sender:
+      name: Отправитель содержит
+      description: "Например aliexpress. Пусто: любые письма."
+      default: ""
+      selector:
+        text:
+mode: queued
+max: 50
+triggers:
+  - trigger: event
+    event_type: imap_content
+conditions:
+  - "{{ trigger.event.data.initial }}"
+actions:
+  - variables:
+      sender_filter: !input sender
+  - condition: template
+    value_template: "{{ sender_filter | lower in trigger.event.data.sender | lower }}"
+  - variables:
+      known: >-
+        {% set active = states.sensor
+             | selectattr('attributes.parcel_tracker', 'defined')
+             | map(attribute='attributes.tracking_number') | list %}
+        {% set old = state_attr('sensor.parcels_in_transit', 'archive') or [] %}
+        {{ active + old | map(attribute='tracking_number') | list }}
+  - repeat:
+      for_each: >-
+        {{ (trigger.event.data.subject ~ ' ' ~ trigger.event.data.text) | upper
+           | regex_findall('\\b(?:LP\\d{12,18}|CNG?\\d{10,18}|[A-Z]{2}\\d{9}[A-Z]{2}|YT\\d{16}|SF\\d{10,15}|MYEDS-?\\d{3,12})\\b')
+           | unique | list }}
+      sequence:
+        - if:
+            - "{{ repeat.item | replace('-', '') not in known }}"
+          then:
+            - action: parcel_tracker.add
+              data:
+                number: "{{ repeat.item }}"

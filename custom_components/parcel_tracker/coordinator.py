@@ -75,7 +75,8 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         return parcel
 
     async def async_add(
-        self, number: str, name: str | None, phone: str | None, alt_number: str | None
+        self, number: str, name: str | None, phone: str | None, alt_number: str | None,
+        source: str | None = None,
     ) -> None:
         """Add a parcel, or update the fields of an existing one."""
         number = clean_number(number)
@@ -96,6 +97,9 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             parcel["name"] = name
         if phone:
             parcel["phone"] = phone
+        if source:
+            # "auto" goes back to detection by the shape of the number
+            parcel["source"] = None if source == "auto" else source
         if alt_number:
             parcel["alt_number"] = clean_number(alt_number)
         parcel["next_check"] = None
@@ -135,13 +139,11 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             ]
             found: dict[str, list[Event]] = {p["number"]: [] for p in due}
             answered: set[str] = set()  # parcels at least one source replied for
-            unanswered: set[str] = set()  # numbers whose source failed
-            # Cainiao goes first, so that Uzbekistan Post can stand in for it.
             for key, adapter in self.adapters.items():
                 wanted: dict[str, str | None] = {}
                 owners: dict[str, str] = {}
                 for parcel in due:
-                    for code, adapters in targets(parcel, unanswered):
+                    for code, adapters in targets(parcel):
                         if key in adapters:
                             wanted[code] = parcel.get("phone")
                             owners[code] = parcel["number"]
@@ -152,8 +154,6 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 except Exception as err:  # one broken adapter must not stop others
                     _LOGGER.exception("Адаптер %s упал", key)
                     results, error = {}, repr(err)
-                if error:
-                    unanswered.update(set(wanted) - set(results))
                 # Set before the next adapter runs, so the new number is
                 # checked in this same cycle.
                 for parcel in due:

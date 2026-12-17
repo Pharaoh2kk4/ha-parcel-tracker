@@ -5,7 +5,8 @@ const esc = (v) =>
 const when = (v) =>
   v ? new Date(v).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "";
 
-const SOURCES = { cainiao: "Cainiao", uzpost: "Почта Узбекистана" };
+const SOURCES = { cainiao: "Cainiao", uzpost: "Почта Узбекистана",
+  mkexpress: "MK Express", myeds: "MyEDS" };
 
 const item = (act, label, extra = "") =>
   `<button type="button" data-act="${act}" ${extra}>${esc(label)}</button>`;
@@ -61,6 +62,9 @@ class ParcelTrackerCard extends HTMLElement {
         .bar div { height: 4px; background: var(--primary-color); }
         .problem .bar div { background: var(--error-color); }
         form { display: grid; gap: 8px; margin-top: 12px; }
+        select { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px;
+          border-radius: 8px; border: 1px solid var(--divider-color);
+          background: var(--card-background-color); color: var(--primary-text-color); }
         input, button { font: inherit; padding: 8px; border-radius: 6px;
           border: 1px solid var(--divider-color); background: var(--card-background-color);
           color: var(--primary-text-color); }
@@ -88,6 +92,11 @@ class ParcelTrackerCard extends HTMLElement {
           <input name="number" placeholder="Трек-номер *" required>
           <input name="name" placeholder="Название">
           <input name="phone" placeholder="Телефон (необязательно)">
+          <select name="carrier" aria-label="Перевозчик">
+            <option value="">Перевозчик: определить по номеру</option>
+            ${Object.entries(SOURCES).map(([id, label]) =>
+              `<option value="${id}">${label}</option>`).join("")}
+          </select>
           <button type="submit">Добавить посылку</button>
         </form>
         <div class="note"></div>

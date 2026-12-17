@@ -27,9 +27,13 @@ class Adapter:
         # {asked number: {"number": new one, "carrier": name}}
         self.handoffs: dict[str, dict[str, str]] = {}
 
-    async def get_json(self, url: str, params: dict | None = None) -> tuple[int, Any]:
+    async def get_json(
+        self, url: str, params: dict | None = None, headers: dict | None = None
+    ) -> tuple[int, Any]:
         try:
-            async with self._session.get(url, params=params, timeout=TIMEOUT) as resp:
+            async with self._session.get(
+                url, params=params, headers=headers, timeout=TIMEOUT
+            ) as resp:
                 status = resp.status
                 try:
                     payload = await resp.json(content_type=None)

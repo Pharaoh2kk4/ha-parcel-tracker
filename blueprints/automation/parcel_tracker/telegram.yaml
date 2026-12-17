@@ -1,0 +1,44 @@
+blueprint:
+  name: "Посылки: добавить из Telegram"
+  description: >
+    Напишите боту «НОМЕР Название», и посылка добавится в список. Нужна
+    интеграция Telegram bot, отвечает она только разрешённым в ней чатам.
+  domain: automation
+  input:
+    bot_event:
+      name: Событие бота
+      description: Объект event вашего Telegram-бота.
+      selector:
+        entity:
+          domain: event
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: !input bot_event
+conditions:
+  - "{{ trigger.from_state is not none and trigger.from_state.state != 'unavailable' }}"
+  - "{{ trigger.to_state.attributes.event_type == 'telegram_text' }}"
+actions:
+  - variables:
+      chat: "{{ trigger.to_state.attributes.chat_id }}"
+      words: "{{ trigger.to_state.attributes.text.split() }}"
+      number: "{{ words[0] | upper | replace('-', '') if words else '' }}"
+      title: "{{ words[1:] | join(' ') }}"
+  - if:
+      - "{{ number | string | regex_match('(?=[A-Z]*[0-9])[A-Z0-9]{8,30}$') }}"
+    then:
+      - action: parcel_tracker.add
+        data: >-
+          {{ dict(number=number | string, name=title) if title
+             else dict(number=number | string) }}
+      - action: telegram_bot.send_message
+        data:
+          chat_id: "{{ chat }}"
+          message: "Добавил посылку {{ number }}"
+          parse_mode: plain_text
+    else:
+      - action: telegram_bot.send_message
+        data:
+          chat_id: "{{ chat }}"
+          message: "Пришлите трек-номер и, если нужно, название через пробел"
+          parse_mode: plain_text

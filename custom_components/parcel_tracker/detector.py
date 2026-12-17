@@ -20,6 +20,7 @@ DOMESTIC_HINT = (
 
 # Order matters: the first match wins.
 _RULES: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
+    (r"MYEDS[A-Z0-9]{3,20}", "myeds", ("myeds",), ""),
     (r"LP\d{12,18}", "cainiao", ("cainiao",), ""),
     (r"CNG?\d{10,18}", "cainiao", ("cainiao",), ""),
     (r"[A-Z]{2}\d{9}UZ", "uzpost", ("uzpost",), ""),
@@ -43,22 +44,28 @@ def detect(number: str) -> Detection:
     return Detection("unknown", ("cainiao", "uzpost"))
 
 
-def targets(
-    parcel: dict, unanswered: frozenset[str] | set[str] = frozenset()
-) -> list[tuple[str, tuple[str, ...]]]:
+# Carriers the user can pick by hand. A cargo company is asked only when picked:
+# a number is never sent to a company that may have nothing to do with it.
+CHOICES = ("cainiao", "uzpost", "mkexpress", "myeds")
+CARGO = ("mkexpress", "myeds")
+
+
+def _adapters(number: str, choice: str | None) -> tuple[str, ...]:
+    found = detect(number).adapters
+    if choice in CARGO:
+        # The shop's number is followed in China too, up to the cargo warehouse.
+        return (choice,) if choice in found else (*found, choice)
+    return (choice,) if choice else found
+
+
+def targets(parcel: dict) -> list[tuple[str, tuple[str, ...]]]:
     """(number, adapters) pairs to check for one parcel.
 
     A number issued at hand-over is also looked up at Uzbekistan Post, whatever
-    it looks like, because that is where the last leg usually goes. So is any
-    number in `unanswered`: its first source gave no reply this time.
+    it looks like, because that is where the last leg usually goes.
     """
-    numbers = [parcel["number"]]
+    pairs = [(parcel["number"], _adapters(parcel["number"], parcel.get("source")))]
     if other := parcel.get("alt_number"):
-        numbers.append(other)
-    pairs = []
-    for number in numbers:
-        adapters = detect(number).adapters
-        if "uzpost" not in adapters and (number != parcel["number"] or number in unanswered):
-            adapters = (*adapters, "uzpost")
-        pairs.append((number, adapters))
+        adapters = detect(other).adapters
+        pairs.append((other, adapters if "uzpost" in adapters else (*adapters, "uzpost")))
     return pairs
