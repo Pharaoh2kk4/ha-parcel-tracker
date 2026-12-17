@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 from custom_components.parcel_tracker.adapters import cainiao, uzpost
+from custom_components.parcel_tracker.detector import targets
 from custom_components.parcel_tracker.translate import russian
 from custom_components.parcel_tracker.const import Status
 from custom_components.parcel_tracker.detector import detect, targets
@@ -142,6 +143,13 @@ def test_handoff_keeps_old_numbers():
     assert parcel["alt_number"] == "CC123456789UZ"
     assert [(n["previous"], n["number"]) for n in parcel["numbers"]] == [
         ("LP00123456789012", "RB123456789CN"), ("RB123456789CN", "CC123456789UZ")]
+
+
+def test_other_source_when_first_does_not_answer():
+    parcel = {"number": "LP00123456789012"}
+    assert targets(parcel) == [("LP00123456789012", ("cainiao",))]
+    assert targets(parcel, {"LP00123456789012"}) == [
+        ("LP00123456789012", ("cainiao", "uzpost"))]
 
 
 def test_timeline():

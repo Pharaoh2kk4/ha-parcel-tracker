@@ -43,14 +43,22 @@ def detect(number: str) -> Detection:
     return Detection("unknown", ("cainiao", "uzpost"))
 
 
-def targets(parcel: dict) -> list[tuple[str, tuple[str, ...]]]:
+def targets(
+    parcel: dict, unanswered: frozenset[str] | set[str] = frozenset()
+) -> list[tuple[str, tuple[str, ...]]]:
     """(number, adapters) pairs to check for one parcel.
 
     A number issued at hand-over is also looked up at Uzbekistan Post, whatever
-    it looks like, because that is where the last leg usually goes.
+    it looks like, because that is where the last leg usually goes. So is any
+    number in `unanswered`: its first source gave no reply this time.
     """
-    pairs = [(parcel["number"], detect(parcel["number"]).adapters)]
+    numbers = [parcel["number"]]
     if other := parcel.get("alt_number"):
-        adapters = detect(other).adapters
-        pairs.append((other, adapters if "uzpost" in adapters else (*adapters, "uzpost")))
+        numbers.append(other)
+    pairs = []
+    for number in numbers:
+        adapters = detect(number).adapters
+        if "uzpost" not in adapters and (number != parcel["number"] or number in unanswered):
+            adapters = (*adapters, "uzpost")
+        pairs.append((number, adapters))
     return pairs

@@ -135,11 +135,13 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             ]
             found: dict[str, list[Event]] = {p["number"]: [] for p in due}
             answered: set[str] = set()  # parcels at least one source replied for
+            unanswered: set[str] = set()  # numbers whose source failed
+            # Cainiao goes first, so that Uzbekistan Post can stand in for it.
             for key, adapter in self.adapters.items():
                 wanted: dict[str, str | None] = {}
                 owners: dict[str, str] = {}
                 for parcel in due:
-                    for code, adapters in targets(parcel):
+                    for code, adapters in targets(parcel, unanswered):
                         if key in adapters:
                             wanted[code] = parcel.get("phone")
                             owners[code] = parcel["number"]
@@ -150,6 +152,8 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 except Exception as err:  # one broken adapter must not stop others
                     _LOGGER.exception("Адаптер %s упал", key)
                     results, error = {}, repr(err)
+                if error:
+                    unanswered.update(set(wanted) - set(results))
                 # Set before the next adapter runs, so the new number is
                 # checked in this same cycle.
                 for parcel in due:
