@@ -17,13 +17,19 @@ from .detector import detect
 
 
 def _sources(parcel: dict) -> list[dict]:
-    """Links to the carrier pages this parcel is checked on."""
-    return [
-        {"name": adapter.name, "url": adapter.page_url.format(code)}
+    """Carrier pages: where the parcel was found, or, until then, where we look."""
+    found = {event["source"] for event in parcel["events"]}
+    pages = [
+        (adapter, {"url": adapter.page_url.format(code)})
         for code in (parcel["number"], parcel.get("alt_number"))
         if code
         for adapter in ADAPTERS
         if adapter.id in detect(code).adapters
+    ]
+    return [
+        {"name": adapter.name, "url": page["url"], "found": adapter.id in found}
+        for adapter, page in pages
+        if adapter.id in found or not found & {a.id for a in ADAPTERS}
     ]
 
 

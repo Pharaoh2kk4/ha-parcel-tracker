@@ -182,13 +182,18 @@ class ParcelTrackerCard extends HTMLElement {
     </div>`;
   }
 
-  // When and where the parcel was checked, always visible.
+  // Links go to the site that really has the parcel; before that, to where we look.
   _checked(a) {
-    const links = (a.sources || [])
+    const sources = a.sources || [];
+    const links = sources
       .map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.name)} ↗</a>`)
       .join(" · ");
-    const time = a.checked_at ? `Проверено ${when(a.checked_at)}` : "Ещё не проверено";
-    return `<div class="src">${esc(time)}${links ? ` · ${links}` : ""}</div>`;
+    const found = sources.some((s) => s.found);
+    const time = a.checked_at ? `проверено ${when(a.checked_at)}` : "ещё не проверено";
+    const text = found
+      ? `Найдено: ${links} · ${esc(time)}`
+      : `Пока не найдено · ${esc(time)}${links ? ` · искать: ${links}` : ""}`;
+    return `<div class="src">${text}</div>`;
   }
 
   _row(s) {

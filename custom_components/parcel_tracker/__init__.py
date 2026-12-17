@@ -21,7 +21,7 @@ from .coordinator import ParcelCoordinator
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.5"
+CARD_VERSION = "0.1.6"
 PANEL_PATH = "parcel-tracker"
 
 
