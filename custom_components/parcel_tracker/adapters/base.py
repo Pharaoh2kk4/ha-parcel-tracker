@@ -24,6 +24,8 @@ class Adapter:
 
     def __init__(self, session: aiohttp.ClientSession) -> None:
         self._session = session
+        # {asked number: {"number": new one, "carrier": name}}
+        self.handoffs: dict[str, dict[str, str]] = {}
 
     async def get_json(self, url: str, params: dict | None = None) -> tuple[int, Any]:
         try:

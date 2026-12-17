@@ -41,3 +41,16 @@ def detect(number: str) -> Detection:
         if re.fullmatch(pattern, number):
             return Detection(carrier, adapters, hint)
     return Detection("unknown", ("cainiao", "uzpost"))
+
+
+def targets(parcel: dict) -> list[tuple[str, tuple[str, ...]]]:
+    """(number, adapters) pairs to check for one parcel.
+
+    A number issued at hand-over is also looked up at Uzbekistan Post, whatever
+    it looks like, because that is where the last leg usually goes.
+    """
+    pairs = [(parcel["number"], detect(parcel["number"]).adapters)]
+    if other := parcel.get("alt_number"):
+        adapters = detect(other).adapters
+        pairs.append((other, adapters if "uzpost" in adapters else (*adapters, "uzpost")))
+    return pairs

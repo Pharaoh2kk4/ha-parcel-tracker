@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 from .adapters import ADAPTERS
 from .const import DOMAIN, EVENTS_IN_ATTRIBUTES, PROGRESS, STATUS_RU, Status
 from .coordinator import ParcelCoordinator
-from .detector import detect
+from .detector import targets
 
 
 def _sources(parcel: dict) -> list[dict]:
@@ -21,10 +21,9 @@ def _sources(parcel: dict) -> list[dict]:
     found = {event["source"] for event in parcel["events"]}
     pages = [
         (adapter, {"url": adapter.page_url.format(code)})
-        for code in (parcel["number"], parcel.get("alt_number"))
-        if code
+        for code, adapters in targets(parcel)
         for adapter in ADAPTERS
-        if adapter.id in detect(code).adapters
+        if adapter.id in adapters
     ]
     return [
         {"name": adapter.name, "url": page["url"], "found": adapter.id in found}
@@ -107,6 +106,7 @@ class ParcelSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
             "parcel_name": parcel["name"],
             "carrier": parcel["carrier"],
             "sources": _sources(parcel),
+            "handoff": parcel.get("handoff"),
             "checked_at": parcel.get("checked_at"),
             "hint": parcel["hint"] if not events else "",
             "status_name": STATUS_RU[status],

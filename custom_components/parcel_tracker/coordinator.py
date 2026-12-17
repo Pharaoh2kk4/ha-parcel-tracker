@@ -31,7 +31,7 @@ from .const import (
     TICK_MINUTES,
     Status,
 )
-from .detector import clean_number, detect
+from .detector import clean_number, detect, targets
 from .models import Event
 from .timeline import current_status, merge
 
@@ -138,8 +138,8 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 wanted: dict[str, str | None] = {}
                 owners: dict[str, str] = {}
                 for parcel in due:
-                    for code in (parcel["number"], parcel.get("alt_number")):
-                        if code and key in detect(code).adapters:
+                    for code, adapters in targets(parcel):
+                        if key in adapters:
                             wanted[code] = parcel.get("phone")
                             owners[code] = parcel["number"]
                 if not wanted:
@@ -149,6 +149,12 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 except Exception as err:  # one broken adapter must not stop others
                     _LOGGER.exception("Адаптер %s упал", key)
                     results, error = {}, repr(err)
+                # Set before the next adapter runs, so the new number is
+                # checked in this same cycle.
+                for parcel in due:
+                    if new := adapter.handoffs.pop(parcel["number"], None):
+                        parcel["alt_number"] = new["number"]
+                        parcel["handoff"] = new
                 for code, events in results.items():
                     if code in owners:
                         found[owners[code]].extend(events)

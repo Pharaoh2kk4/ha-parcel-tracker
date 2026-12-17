@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from custom_components.parcel_tracker.adapters import cainiao, uzpost
 from custom_components.parcel_tracker.const import Status
-from custom_components.parcel_tracker.detector import detect
+from custom_components.parcel_tracker.detector import detect, targets
 from custom_components.parcel_tracker.models import Event
 from custom_components.parcel_tracker.normalizer import normalize
 from custom_components.parcel_tracker.timeline import current_status, merge
@@ -70,6 +70,20 @@ def test_cainiao_pauses_after_captcha():
         results, error = asyncio.run(adapter.fetch_many({"LP00123456789012": None}))
         assert (results, error) == ({}, cainiao.CAPTCHA_ERROR)
     assert len(calls) == 1
+
+
+def test_cainiao_handoff():
+    entry = {"mailNo": "LP00123456789012", "realMailNo": "PostNL 3SDFC0123456789",
+             "destCpInfo": {"cpName": "PostNL"}}
+    assert cainiao.handoff(entry) == {"number": "3SDFC0123456789", "carrier": "PostNL"}
+    assert cainiao.handoff({"mailNo": "A", "copyRealMailNo": "RB123456789CN"}) == {
+        "number": "RB123456789CN", "carrier": ""}
+    assert cainiao.handoff({"mailNo": "RB123456789CN",
+                            "copyRealMailNo": "RB123456789CN"}) is None
+    assert cainiao.handoff({"mailNo": "LP00123456789012"}) is None
+    pairs = dict(targets({"number": "LP00123456789012", "alt_number": "123456789012"}))
+    assert pairs["LP00123456789012"] == ("cainiao",)
+    assert pairs["123456789012"] == ("cainiao", "uzpost")
 
 
 def test_uzpost_parse_both_shapes():

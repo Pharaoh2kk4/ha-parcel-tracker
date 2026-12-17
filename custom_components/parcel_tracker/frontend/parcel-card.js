@@ -5,6 +5,8 @@ const esc = (v) =>
 const when = (v) =>
   v ? new Date(v).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "";
 
+const SOURCES = { cainiao: "Cainiao", uzpost: "Почта Узбекистана" };
+
 const item = (act, label, extra = "") =>
   `<button type="button" data-act="${act}" ${extra}>${esc(label)}</button>`;
 
@@ -141,10 +143,6 @@ class ParcelTrackerCard extends HTMLElement {
       else if (act === "rename") {
         const value = prompt("Новое название", name())?.trim();
         if (value) this._call("add", { number, name: value });
-      } else if (act === "alt") {
-        const current = this._find(number)?.attributes.alt_number || "";
-        const value = prompt("Второй (местный) трек-номер", current)?.trim();
-        if (value) this._call("add", { number, alt_number: value });
       } else if (act === "remove") {
         if (confirm(`Удалить посылку ${number} вместе с историей?`))
           this._call("remove", { number });
@@ -177,9 +175,15 @@ class ParcelTrackerCard extends HTMLElement {
     return `<div class="menu">
       ${item("refresh", "Обновить сейчас")}
       ${item("rename", "Переименовать")}
-      ${item("alt", "Второй (местный) номер")}
       ${item("remove", "Удалить")}
     </div>`;
+  }
+
+  // The number issued when the parcel was handed to the local carrier.
+  _handoff(a) {
+    if (!a.alt_number) return "";
+    const carrier = a.handoff?.carrier ? ` (${a.handoff.carrier})` : "";
+    return `<div class="src">Новый номер при передаче: <b>${esc(a.alt_number)}</b>${esc(carrier)}</div>`;
   }
 
   // Links go to the site that really has the parcel; before that, to where we look.
@@ -202,9 +206,9 @@ class ParcelTrackerCard extends HTMLElement {
     const info = [a.location, a.last_event, when(a.last_event_time)]
       .filter(Boolean).join(" · ") || a.hint || "Данных пока нет";
     const history = this._open.has(number)
-      ? `<div class="note">${esc(number)}${a.alt_number ? ` · ${esc(a.alt_number)}` : ""}</div>
+      ? `<div class="note">${esc(number)}</div>
          <ul>${a.events
-           .map((e) => `<li>${esc(when(e.time))} — ${esc(e.location)} ${esc(e.text)}</li>`)
+           .map((e) => `<li>${esc(when(e.time))} — ${esc(e.location)} ${esc(e.text)}${SOURCES[e.source] ? ` · ${SOURCES[e.source]}` : ""}</li>`)
            .join("")}</ul>`
       : "";
     return `
@@ -219,6 +223,7 @@ class ParcelTrackerCard extends HTMLElement {
         </div>
         <div class="sub">${esc(info)}</div>
         <div class="bar"><div style="width:${Number(a.progress)}%"></div></div>
+        ${this._handoff(a)}
         ${this._checked(a)}
         ${history}
       </div>`;

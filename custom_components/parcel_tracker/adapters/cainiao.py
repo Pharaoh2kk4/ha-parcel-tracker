@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import time as clock
 from typing import Any
 
@@ -44,6 +45,23 @@ def parse(entry: dict[str, Any]) -> list[Event]:
     return events
 
 
+# "PostNL 3SDFC0123456789": the token with digits is the number, not the name.
+_NUMBER = re.compile(r"(?<![A-Z0-9])(?=[A-Z0-9]*[0-9])[A-Z0-9]{8,30}(?![A-Z0-9])")
+
+
+def handoff(entry: dict[str, Any]) -> dict[str, str] | None:
+    """The new number and carrier, if Cainiao reports a hand-over."""
+    number = str(entry.get("copyRealMailNo") or "").strip().upper()
+    if not _NUMBER.fullmatch(number):
+        match = _NUMBER.search(str(entry.get("realMailNo") or ""))
+        number = match.group(0) if match else ""
+    if not number or number == str(entry.get("mailNo") or "").upper():
+        return None
+    info = entry.get("destCpInfo")
+    carrier = info.get("cpName") if isinstance(info, dict) else None
+    return {"number": number, "carrier": str(carrier or "")}
+
+
 class CainiaoAdapter(Adapter):
     id = "cainiao"
     name = "Cainiao"
@@ -80,6 +98,9 @@ class CainiaoAdapter(Adapter):
             or not isinstance(payload.get("module"), list)
         ):
             raise AdapterError(f"HTTP {status}: неожиданный ответ Cainiao")
+        for entry in payload["module"]:
+            if isinstance(entry, dict) and (new := handoff(entry)):
+                self.handoffs[entry.get("mailNo")] = new
         return {
             entry["mailNo"]: parse(entry)
             for entry in payload["module"]
