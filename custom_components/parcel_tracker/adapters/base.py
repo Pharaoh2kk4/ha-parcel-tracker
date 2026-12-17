@@ -20,6 +20,7 @@ class AdapterError(Exception):
 class Adapter:
     id: str
     name: str
+    page_url: str  # the carrier's own page for one number, "{}" = number
 
     def __init__(self, session: aiohttp.ClientSession) -> None:
         self._session = session

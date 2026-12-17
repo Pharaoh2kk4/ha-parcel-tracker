@@ -5,16 +5,6 @@ const esc = (v) =>
 const when = (v) =>
   v ? new Date(v).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "";
 
-const STATUSES = {
-  pending: "Ожидает",
-  accepted: "Принята",
-  in_transit: "В пути",
-  customs: "Таможня",
-  delivery: "Доставка",
-  delivered: "Получена",
-  problem: "Проблема",
-};
-
 const item = (act, label, extra = "") =>
   `<button type="button" data-act="${act}" ${extra}>${esc(label)}</button>`;
 
@@ -23,7 +13,6 @@ class ParcelTrackerCard extends HTMLElement {
     this._config = config;
     this._open = new Set();
     this._menu = null; // "top" or a tracking number
-    this._picking = false; // status list inside a parcel menu
     this._archive = true; // shown from the start, the menu can hide it
     this._shown = "";
   }
@@ -74,6 +63,8 @@ class ParcelTrackerCard extends HTMLElement {
           box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
         .menu button { border: none; text-align: left; font-weight: 400; }
         .menu button:hover { background: var(--divider-color); }
+        .src { color: var(--secondary-text-color); font-size: .85em; margin-top: 6px; }
+        a { color: var(--primary-color); }
         .note { color: var(--secondary-text-color); font-size: .9em; }
         .error { color: var(--error-color); }
       </style>
@@ -124,7 +115,7 @@ class ParcelTrackerCard extends HTMLElement {
     const row = event.target.closest("[data-number]");
     const number = row?.dataset.number;
     if (button) {
-      this._act(button.dataset.act, number, button.dataset.status);
+      this._act(button.dataset.act, number);
       return;
     }
     // A click anywhere else closes an open menu.
@@ -138,19 +129,15 @@ class ParcelTrackerCard extends HTMLElement {
     this._render();
   }
 
-  _act(act, number, status) {
+  _act(act, number) {
     const key = number || "top";
     if (act === "menu") {
       this._menu = this._menu === key ? null : key;
-      this._picking = false;
-    } else if (act === "pick") {
-      this._picking = true;
     } else {
       this._menu = null;
       const name = () => this._find(number)?.attributes.parcel_name || "";
       if (act === "refresh") this._call("refresh", { number }, "Обновляю…");
       else if (act === "refresh-all") this._call("refresh", {}, "Обновляю…");
-      else if (act === "status") this._call("set_status", { number, status });
       else if (act === "rename") {
         const value = prompt("Новое название", name())?.trim();
         if (value) this._call("add", { number, name: value });
@@ -187,16 +174,21 @@ class ParcelTrackerCard extends HTMLElement {
   }
 
   _parcelMenu() {
-    const body = this._picking
-      ? Object.entries(STATUSES)
-          .map(([key, label]) => item("status", label, `data-status="${key}"`))
-          .join("")
-      : item("refresh", "Обновить сейчас") +
-        item("rename", "Переименовать") +
-        item("pick", "Задать статус ›") +
-        item("alt", "Второй (местный) номер") +
-        item("remove", "Удалить");
-    return `<div class="menu">${body}</div>`;
+    return `<div class="menu">
+      ${item("refresh", "Обновить сейчас")}
+      ${item("rename", "Переименовать")}
+      ${item("alt", "Второй (местный) номер")}
+      ${item("remove", "Удалить")}
+    </div>`;
+  }
+
+  // When and where the parcel was checked, always visible.
+  _checked(a) {
+    const links = (a.sources || [])
+      .map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.name)} ↗</a>`)
+      .join(" · ");
+    const time = a.checked_at ? `Проверено ${when(a.checked_at)}` : "Ещё не проверено";
+    return `<div class="src">${esc(time)}${links ? ` · ${links}` : ""}</div>`;
   }
 
   _row(s) {
@@ -208,9 +200,7 @@ class ParcelTrackerCard extends HTMLElement {
       ? `<div class="note">${esc(number)}${a.alt_number ? ` · ${esc(a.alt_number)}` : ""}</div>
          <ul>${a.events
            .map((e) => `<li>${esc(when(e.time))} — ${esc(e.location)} ${esc(e.text)}</li>`)
-           .join("")}</ul>${a.url
-           ? `<p><a href="${esc(a.url)}" target="_blank" rel="noreferrer">Открыть на сайте Cainiao</a></p>`
-           : ""}`
+           .join("")}</ul>`
       : "";
     return `
       <div class="row ${s.state === "problem" ? "problem" : ""}" data-number="${esc(number)}">
@@ -224,6 +214,7 @@ class ParcelTrackerCard extends HTMLElement {
         </div>
         <div class="sub">${esc(info)}</div>
         <div class="bar"><div style="width:${Number(a.progress)}%"></div></div>
+        ${this._checked(a)}
         ${history}
       </div>`;
   }

@@ -133,6 +133,7 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                      or datetime.fromisoformat(p["next_check"]) <= now)
             ]
             found: dict[str, list[Event]] = {p["number"]: [] for p in due}
+            answered: set[str] = set()  # parcels at least one source replied for
             for key, adapter in self.adapters.items():
                 wanted: dict[str, str | None] = {}
                 owners: dict[str, str] = {}
@@ -151,12 +152,15 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 for code, events in results.items():
                     if code in owners:
                         found[owners[code]].extend(events)
+                        answered.add(owners[code])
                 self._update_health(key, error, now)
 
             for parcel in due:
                 if self.parcels.get(parcel["number"]) is not parcel:
                     continue  # removed while we were polling
                 self._apply(parcel, found[parcel["number"]])
+                if parcel["number"] in answered:
+                    parcel["checked_at"] = now.isoformat()
                 base, jitter = (
                     INTERVAL_DELIVERY
                     if parcel["status"] == Status.DELIVERY

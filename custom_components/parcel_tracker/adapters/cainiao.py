@@ -47,6 +47,7 @@ def parse(entry: dict[str, Any]) -> list[Event]:
 class CainiaoAdapter(Adapter):
     id = "cainiao"
     name = "Cainiao"
+    page_url = "https://global.cainiao.com/detail.htm?mailNoList={}"
     _paused_until = 0.0
 
     async def fetch_many(self, numbers):

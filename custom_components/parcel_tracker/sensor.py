@@ -10,9 +10,21 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
+from .adapters import ADAPTERS
 from .const import DOMAIN, EVENTS_IN_ATTRIBUTES, PROGRESS, STATUS_RU, Status
 from .coordinator import ParcelCoordinator
 from .detector import detect
+
+
+def _sources(parcel: dict) -> list[dict]:
+    """Links to the carrier pages this parcel is checked on."""
+    return [
+        {"name": adapter.name, "url": adapter.page_url.format(code)}
+        for code in (parcel["number"], parcel.get("alt_number"))
+        if code
+        for adapter in ADAPTERS
+        if adapter.id in detect(code).adapters
+    ]
 
 
 def _unique_id(number: str) -> str:
@@ -88,11 +100,8 @@ class ParcelSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
             "alt_number": parcel.get("alt_number"),
             "parcel_name": parcel["name"],
             "carrier": parcel["carrier"],
-            "url": (
-                f"https://global.cainiao.com/detail.htm?mailNoList={self._number}"
-                if "cainiao" in detect(self._number).adapters
-                else None
-            ),
+            "sources": _sources(parcel),
+            "checked_at": parcel.get("checked_at"),
             "hint": parcel["hint"] if not events else "",
             "status_name": STATUS_RU[status],
             "progress": PROGRESS[status],

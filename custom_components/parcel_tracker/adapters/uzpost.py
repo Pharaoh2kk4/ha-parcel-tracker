@@ -92,6 +92,7 @@ def parse(payload: Any) -> list[Event]:
 class UzPostAdapter(Adapter):
     id = "uzpost"
     name = "Почта Узбекистана"
+    page_url = "https://uz.post/ru/tracking/{}"
 
     async def fetch(self, number: str, phone: str | None = None) -> list[Event]:
         status, payload = await self.get_json(URL.format(quote(number, safe="")))
