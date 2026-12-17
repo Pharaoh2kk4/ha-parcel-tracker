@@ -31,3 +31,6 @@ import_events:
   fields:
     number: {required: true, selector: {text: }}
     text: {required: true, selector: {text: {multiline: true}}}
+telegram_connect:
+  fields:
+    token: {required: true, selector: {text: {type: password}}}

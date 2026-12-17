@@ -65,6 +65,11 @@ class ParcelTrackerCard extends HTMLElement {
         .bar div { height: 4px; background: var(--primary-color); }
         .problem .bar div { background: var(--error-color); }
         form { display: grid; gap: 8px; margin-top: 12px; }
+        [hidden] { display: none !important; }
+        .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--divider-color); }
+        .tabs .tab { border: none; border-bottom: 2px solid transparent; border-radius: 0;
+          background: none; padding: 8px 14px; color: var(--secondary-text-color); }
+        .tabs .tab.on { border-bottom-color: var(--primary-color); color: var(--primary-color); }
         textarea { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 8px;
           font: inherit; border-radius: 8px; border: 1px solid var(--divider-color);
           background: var(--card-background-color); color: var(--primary-text-color); }
@@ -92,6 +97,7 @@ class ParcelTrackerCard extends HTMLElement {
       </style>
       <ha-card>
         <div class="title"><h2></h2><div id="top" class="wrap"></div></div>
+        <div id="tabs"></div>
         <div id="list"></div>
         <form id="paste" class="section" hidden>
           <h3></h3>
@@ -101,7 +107,16 @@ class ParcelTrackerCard extends HTMLElement {
           <button type="submit">Добавить в историю</button>
           <button type="button" data-act="paste-close">Отмена</button>
         </form>
-        <div id="telegram"></div>
+        <div id="telegram" hidden></div>
+        <form id="connect" class="section" hidden>
+          <h3>Подключить бота</h3>
+          <div class="note">1. Откройте <a href="https://t.me/BotFather" target="_blank"
+            rel="noreferrer">@BotFather ↗</a>, отправьте /newbot, придумайте имя.<br>
+            2. Скопируйте токен, который он пришлёт, вставьте сюда и нажмите «Подключить».<br>
+            3. Здесь появится ссылка на вашего бота.</div>
+          <input name="token" type="password" placeholder="Токен бота" autocomplete="off" required>
+          <button type="submit">Подключить</button>
+        </form>
         <form class="section">
           <h3>Добавить посылку</h3>
           <input name="number" placeholder="Трек-номер *" required>
@@ -117,8 +132,9 @@ class ParcelTrackerCard extends HTMLElement {
         <div class="note"></div>
         <div class="error"></div>
       </ha-card>`;
-    root.querySelector("form:not(#paste)").addEventListener("submit", (e) => this._add(e));
+    root.querySelector("form:not(#paste):not(#connect)").addEventListener("submit", (e) => this._add(e));
     root.getElementById("paste").addEventListener("submit", (e) => this._paste(e));
+    root.getElementById("connect").addEventListener("submit", (e) => this._connect(e));
     root.querySelector("ha-card").addEventListener("click", (e) => this._click(e));
   }
 
@@ -160,6 +176,13 @@ class ParcelTrackerCard extends HTMLElement {
     }
   }
 
+  async _connect(event) {
+    event.preventDefault();
+    const form = event.target;
+    const token = form.querySelector("input").value.trim();
+    if (await this._call("telegram_connect", { token }, "Подключаю…")) form.reset();
+  }
+
   async _add(event) {
     event.preventDefault();
     const form = event.target;
@@ -176,6 +199,15 @@ class ParcelTrackerCard extends HTMLElement {
     const chat = event.target.closest("[data-chat]")?.dataset.chat;
     if (button && chat) {
       this._call("telegram_access", { chat_id: chat, allow: button.dataset.act === "tg-yes" });
+      return;
+    }
+    if (button?.dataset.act === "tab") {
+      this._tab = button.dataset.tab;
+      this._render();
+      return;
+    }
+    if (button?.dataset.act === "tg-off") {
+      if (confirm("Отключить Telegram-бота?")) this._call("telegram_connect", { token: "" });
       return;
     }
     if (button?.dataset.act === "paste") return this._openPaste(number);
@@ -362,7 +394,7 @@ class ParcelTrackerCard extends HTMLElement {
 
   // Administrators see who asks for the bot and answer here.
   _telegram(tg) {
-    if (!tg || !this._hass.user?.is_admin) return "";
+    if (!tg) return "";
     const rows = tg.chats.map((c) => `
       <div class="row" data-chat="${esc(c.id)}">
         <div class="head">
@@ -378,6 +410,7 @@ class ParcelTrackerCard extends HTMLElement {
       : "";
     return `<div class="section"><h3>Telegram</h3>
       <div class="src">Бот: ${link}. Откройте его и нажмите «Старт».</div>
+      ${item("tg-off", "Отключить бота", 'class="toggle"')}
       ${rows || '<div class="note">Запросов пока нет</div>'}</div>`;
   }
 
@@ -434,6 +467,23 @@ class ParcelTrackerCard extends HTMLElement {
     const tgHtml = this._telegram(tg);
     const tgBox = this.shadowRoot.getElementById("telegram");
     if (tgBox.innerHTML !== tgHtml) tgBox.innerHTML = tgHtml;
+    // Telegram has its own tab, for administrators only.
+    const admin = !!this._hass.user?.is_admin;
+    const onTg = admin && this._tab === "telegram";
+    const waiting = (tg?.chats || []).filter((c) => !c.allowed).length;
+    const tabs = admin ? `<div class="tabs">${[["parcels", "Посылки"],
+      ["telegram", `Telegram${waiting ? ` (${waiting})` : ""}`]]
+      .map(([id, label]) => item("tab", label,
+        `data-tab="${id}" class="tab ${(id === "telegram") === onTg ? "on" : ""}"`))
+      .join("")}</div>` : "";
+    const tabsBox = this.shadowRoot.getElementById("tabs");
+    if (tabsBox.innerHTML !== tabs) tabsBox.innerHTML = tabs;
+    const root = this.shadowRoot;
+    tgBox.hidden = !onTg;
+    root.getElementById("connect").hidden = !onTg || !!tg;
+    root.getElementById("list").hidden = onTg;
+    root.querySelector("form:not(#paste):not(#connect)").hidden = onTg;
+    if (onTg) root.getElementById("paste").hidden = true;
     const inTransit = parcels.filter((s) => s.state !== "delivered").length;
     const title = `📦 ${this._config.title || "Посылки"} · ${inTransit} в пути`;
     const top = this._topMenu(archive.length);

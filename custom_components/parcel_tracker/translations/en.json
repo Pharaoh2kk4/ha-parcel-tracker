@@ -161,6 +161,16 @@
           "description": "Lines with dates"
         }
       }
+    },
+    "telegram_connect": {
+      "name": "Connect Telegram bot",
+      "description": "An empty token disconnects the bot",
+      "fields": {
+        "token": {
+          "name": "Token",
+          "description": "@BotFather"
+        }
+      }
     }
   }
 }

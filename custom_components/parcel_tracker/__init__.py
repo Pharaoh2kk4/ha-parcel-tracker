@@ -31,12 +31,13 @@ from .const import (
 )
 from .coordinator import ParcelCoordinator
 from .detector import CHOICES
-from .telegram import Access, Bot
+from .telegram import Access, Bot, TelegramError
+from .telegram import call as tg_call
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.12"
+CARD_VERSION = "0.1.13"
 PANEL_PATH = "parcel-tracker"
 
 
@@ -110,6 +111,31 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 chat_id, "Доступ разрешён. Пришлите трек-номер."
             )
 
+    async def telegram_connect(call: ServiceCall) -> None:
+        """Connect the bot with this token, an empty one disconnects."""
+        _coordinator(hass)
+        entry = hass.config_entries.async_loaded_entries(DOMAIN)[0]
+        token, username = call.data["token"].strip(), ""
+        if token:
+            try:
+                me = await tg_call(async_get_clientsession(hass), token, "getMe")
+            except TelegramError as err:
+                raise ServiceValidationError(
+                    "Telegram не принял токен" if err.code in (401, 404)
+                    else "Не удалось связаться с Telegram"
+                ) from None
+            username = me.get("username", "")
+        hass.config_entries.async_update_entry(
+            entry,
+            options={**entry.options, CONF_TG_TOKEN: token, CONF_TG_USERNAME: username},
+        )
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    async_register_admin_service(
+        hass, DOMAIN, "telegram_connect", telegram_connect,
+        vol.Schema({vol.Required("token"): cv.string}),
+    )
+
     # Only administrators decide who may use the bot.
     async_register_admin_service(
         hass, DOMAIN, "telegram_access", telegram_access,
@@ -154,7 +180,7 @@ async def _start_bot(
             persistent_notification.async_create(
                 hass,
                 f"{who['name']} @{who['username']} (ID {request}) просит доступ. "
-                "Разрешить или отклонить: страница «Посылки», раздел Telegram.",
+                "Разрешить или отклонить: страница «Посылки», вкладка Telegram.",
                 title="Telegram: запрос доступа",
                 notification_id=f"{DOMAIN}_tg_{request}",
             )

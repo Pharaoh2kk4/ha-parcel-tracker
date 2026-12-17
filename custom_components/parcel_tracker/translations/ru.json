@@ -161,6 +161,16 @@
           "description": "Строки с датами"
         }
       }
+    },
+    "telegram_connect": {
+      "name": "Подключить Telegram-бота",
+      "description": "Пустой токен отключает бота",
+      "fields": {
+        "token": {
+          "name": "Токен",
+          "description": "@BotFather"
+        }
+      }
     }
   }
 }
