@@ -6,6 +6,10 @@ DOMAIN = "parcel_tracker"
 EVENT_STATUS_CHANGED = f"{DOMAIN}_status_changed"
 
 CONF_STUCK_DAYS = "stuck_days"
+CONF_TG_TOKEN = "telegram_token"
+CONF_TG_USERNAME = "telegram_username"
+CONF_TG_ALLOWED = "telegram_allowed"
+TG_STORE = f"{DOMAIN}_telegram"  # chats that have written to the bot
 CONF_ARCHIVE_DAYS = "archive_days"
 DEFAULT_STUCK_DAYS = 14
 DEFAULT_ARCHIVE_DAYS = 3

@@ -32,6 +32,7 @@ from .const import (
     Status,
 )
 from .detector import clean_number, detect, targets
+from .manual import parse_pasted
 from .models import Event
 from .timeline import current_status, merge, record_handoff
 from .translate import russian
@@ -59,6 +60,7 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             for key in self.adapters
         }
         self.parcels: dict[str, dict] = {}
+        self.telegram: dict | None = None  # set when a bot is connected
         self._store: Store = Store(hass, 1, DOMAIN)
         self._lock = asyncio.Lock()
 
@@ -118,6 +120,18 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         status = Status(status)
         event = Event(dt_util.utcnow(), text or STATUS_RU[status], "manual", status=status)
         self._apply(parcel, [event])
+        await self._save()
+        self.async_set_updated_data(self.parcels)
+
+    async def async_import(self, number: str, text: str) -> None:
+        """History the user copied from a page only a person can open."""
+        parcel = self._get(number)
+        if not (events := parse_pasted(text)):
+            raise ServiceValidationError(
+                "Не нашёл дат в тексте. Скопируйте строки событий вместе с датами."
+            )
+        self._apply(parcel, events)
+        parcel["checked_at"] = dt_util.utcnow().isoformat()
         await self._save()
         self.async_set_updated_data(self.parcels)
 

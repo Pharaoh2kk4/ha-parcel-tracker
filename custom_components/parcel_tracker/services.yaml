@@ -23,3 +23,11 @@ set_status:
         select:
           options: [pending, accepted, in_transit, customs, delivery, delivered, problem]
     text: {selector: {text: }}
+telegram_access:
+  fields:
+    chat_id: {required: true, selector: {text: }}
+    allow: {required: true, selector: {boolean: }}
+import_events:
+  fields:
+    number: {required: true, selector: {text: }}
+    text: {required: true, selector: {text: {multiline: true}}}

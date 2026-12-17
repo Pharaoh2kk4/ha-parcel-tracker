@@ -4,7 +4,9 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 from custom_components.parcel_tracker.adapters import cainiao, mkexpress, myeds, uzpost
-from custom_components.parcel_tracker.detector import targets
+from custom_components.parcel_tracker.detector import manual_pages, targets
+from custom_components.parcel_tracker.telegram import Access, Bot
+from custom_components.parcel_tracker.manual import parse_pasted
 from custom_components.parcel_tracker.translate import russian
 from custom_components.parcel_tracker.const import Status
 from custom_components.parcel_tracker.detector import detect, targets
@@ -163,6 +165,60 @@ def test_cargo_answers():
                        "is_in_tashkent": True, "tashkent_date": "09.12.2026"})
     assert [e.status for e in eds] == [
         Status.ACCEPTED, Status.IN_TRANSIT, Status.DELIVERY]
+
+
+def test_manual_pages():
+    sf = manual_pages("SF1234567890123", "+998 90 123-45-67")
+    assert sf[0]["note"].endswith("4567") and "SF1234567890123" in sf[0]["url"]
+    assert [p["name"] for p in manual_pages("EE123456789CN")] == ["EMS", "China Post"]
+    assert manual_pages("LP00123456789012") == []
+
+
+def test_telegram_only_for_allowed():
+    added, requests = [], []
+
+    async def add(number, name):
+        added.append((number, name))
+
+    async def changed(request):
+        requests.append(request)
+
+    access = Access({}, ["1"])
+    bot = Bot(None, "token", access, add, lambda: "список", changed)
+
+    def say(chat_id, text, kind="private"):
+        chat = {"id": chat_id, "type": kind, "first_name": "Ali", "username": "ali"}
+        return asyncio.run(bot.reply_to({"chat": chat, "text": text}))
+
+    assert "Запрос отправлен" in say(2, "LP00123456789012")
+    assert say(1, "привет").startswith("Пришлите")
+    assert say(1, "/list") == "список"
+    assert say(1, "lp00123456789012 Насос") == "Добавил посылку LP00123456789012"
+    assert say(1, "LP00123456789012", "group") is None
+    assert added == [("LP00123456789012", "Насос")]
+    assert [r for r in requests if r] == ["2"]
+    assert access.listing()[0] == {
+        "id": "2", "name": "Ali", "username": "ali", "allowed": False}
+    access.decide("2", False)
+    assert say(2, "LP00123456789012") is None
+    assert [row["id"] for row in access.listing()] == ["1"]
+    access.decide("2", True)
+    assert say(2, "/list") == "список"
+
+
+def test_pasted_events():
+    events = parse_pasted(
+        "Date and time\tStatus of Item\tLocation\n"
+        "Oct 3, 2025, 1:53 PM\tArrived at export office\tNew York\n"
+        "Feb 26, 2026, 8:44 AM\tPresented to import customs\n"
+        "2026-03-01 10:00:00\n快件已签收\n"
+        "Feb 30, 2026, 1:00 PM\tнет такой даты\n"
+    )
+    assert [(e.time.hour, e.time.minute) for e in events] == [(13, 53), (8, 44), (10, 0)]
+    assert events[0].location == "New York" and events[0].source == "manual"
+    assert events[1].status is Status.CUSTOMS
+    assert parse_pasted("просто текст") == []
+    assert len(merge(events, parse_pasted("Oct 3, 2025, 1:53 PM\tArrived at export office"))) == 3
 
 
 def test_timeline():

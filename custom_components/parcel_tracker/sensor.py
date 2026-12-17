@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 from .adapters import ADAPTERS
 from .const import DOMAIN, EVENTS_IN_ATTRIBUTES, PROGRESS, STATUS_RU, Status
 from .coordinator import ParcelCoordinator
-from .detector import targets
+from .detector import manual_pages, targets
 from .models import Event
 from .timeline import status_history
 from .translate import russian
@@ -76,13 +76,18 @@ def _details(parcel: dict, stuck_days: int, limit: int = EVENTS_IN_ATTRIBUTES) -
     changes = status_history(
         [Event.from_dict(e) for e in events], parcel["stuck"], stuck_days
     )
-    # The phone number is deliberately not exposed.
+    # Only the last 4 digits of the phone ever leave, in the SF Express hint.
     return {
         "tracking_number": parcel["number"],
         "alt_number": parcel.get("alt_number"),
         "parcel_name": parcel["name"],
         "carrier": parcel["carrier"],
         "sources": _sources(parcel),
+        "manual": [
+            page
+            for code in filter(None, (parcel["number"], parcel.get("alt_number")))
+            for page in manual_pages(code, parcel.get("phone"))
+        ],
         "handoff": parcel.get("handoff"),
         "numbers": parcel.get("numbers", []),
         "checked_at": parcel.get("checked_at"),
@@ -146,7 +151,7 @@ class InTransitSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
     _attr_name = "Посылки в пути"
     _attr_unique_id = f"{DOMAIN}_in_transit_count"
     _attr_icon = "mdi:truck-delivery"
-    _unrecorded_attributes = frozenset({"archive"})
+    _unrecorded_attributes = frozenset({"archive", "telegram"})
 
     def __init__(self, coordinator: ParcelCoordinator) -> None:
         super().__init__(coordinator)
@@ -160,8 +165,12 @@ class InTransitSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
             key=lambda p: p["delivered_at"] or "",
             reverse=True,
         )
+        telegram = self.coordinator.telegram
         return {
             "parcel_tracker_summary": True,
+            "telegram": telegram and {
+                "bot": telegram["bot"], "chats": telegram["access"].listing(),
+            },
             "archive": [
                 {
                     **_details(p, self.coordinator.stuck_days, limit=50),

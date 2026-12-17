@@ -6,23 +6,37 @@ from pathlib import Path
 
 import voluptuous as vol
 
+from homeassistant.components import persistent_notification
 from homeassistant.components.frontend import add_extra_js_url, async_remove_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, Status
+from .const import (
+    CONF_TG_ALLOWED,
+    CONF_TG_TOKEN,
+    CONF_TG_USERNAME,
+    DOMAIN,
+    EVENT_STATUS_CHANGED,
+    STATUS_RU,
+    TG_STORE,
+    Status,
+)
 from .coordinator import ParcelCoordinator
 from .detector import CHOICES
+from .telegram import Access, Bot
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.11"
+CARD_VERSION = "0.1.12"
 PANEL_PATH = "parcel-tracker"
 
 
@@ -67,6 +81,40 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             vol.Optional("carrier"): vol.In(["auto", *CHOICES]),
         }),
     )
+    async def import_events(call: ServiceCall) -> None:
+        await _coordinator(hass).async_import(call.data["number"], call.data["text"])
+
+    hass.services.async_register(
+        DOMAIN, "import_events", import_events,
+        vol.Schema({vol.Required("number"): cv.string, vol.Required("text"): cv.string}),
+    )
+
+    async def telegram_access(call: ServiceCall) -> None:
+        coordinator = _coordinator(hass)
+        if not coordinator.telegram:
+            raise ServiceValidationError("Telegram-бот не подключён")
+        chat_id, allow = call.data["chat_id"], call.data["allow"]
+        access = coordinator.telegram["access"]
+        if chat_id not in access.chats and chat_id not in access.allowed:
+            raise ServiceValidationError("Такой запрос не найден")
+        access.decide(chat_id, allow)
+        entry = hass.config_entries.async_loaded_entries(DOMAIN)[0]
+        hass.config_entries.async_update_entry(
+            entry,
+            options={**entry.options, CONF_TG_ALLOWED: sorted(access.allowed)},
+        )
+        persistent_notification.async_dismiss(hass, f"{DOMAIN}_tg_{chat_id}")
+        await coordinator.telegram["changed"](None)
+        if allow:
+            await coordinator.telegram["send"](
+                chat_id, "Доступ разрешён. Пришлите трек-номер."
+            )
+
+    # Only administrators decide who may use the bot.
+    async_register_admin_service(
+        hass, DOMAIN, "telegram_access", telegram_access,
+        vol.Schema({vol.Required("chat_id"): cv.string, vol.Required("allow"): cv.boolean}),
+    )
     hass.services.async_register(DOMAIN, "remove", remove, vol.Schema(number))
     hass.services.async_register(
         DOMAIN, "refresh", refresh, vol.Schema({vol.Optional("number"): cv.string})
@@ -88,12 +136,68 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
+async def _start_bot(
+    hass: HomeAssistant, entry: ConfigEntry, coordinator: ParcelCoordinator
+) -> None:
+    token = entry.options.get(CONF_TG_TOKEN)
+    if not token:
+        return
+    store: Store = Store(hass, 1, TG_STORE)
+    stored = (await store.async_load() or {}).get("chats", {})
+    access = Access(stored, entry.options.get(CONF_TG_ALLOWED, []))
+
+    async def changed(request: str | None) -> None:
+        await store.async_save({"chats": access.chats})
+        coordinator.async_update_listeners()
+        if request:
+            who = access.chats[request]
+            persistent_notification.async_create(
+                hass,
+                f"{who['name']} @{who['username']} (ID {request}) просит доступ. "
+                "Разрешить или отклонить: страница «Посылки», раздел Telegram.",
+                title="Telegram: запрос доступа",
+                notification_id=f"{DOMAIN}_tg_{request}",
+            )
+
+    async def add(number: str, name: str) -> None:
+        await coordinator.async_add(number, name or None, None, None)
+        hass.async_create_task(coordinator.async_refresh())
+
+    def listing() -> str:
+        return "\n".join(
+            f"{p['name']}: {STATUS_RU[Status(p['status'])]}"
+            for p in coordinator.parcels.values()
+            if not p["archived"]
+        ) or "Посылок нет"
+
+    bot = Bot(
+        async_get_clientsession(hass), token,
+        access, add, listing, changed,
+    )
+    coordinator.telegram = {
+        "bot": entry.options.get(CONF_TG_USERNAME, ""),
+        "access": access,
+        "send": bot.send,
+        "changed": changed,
+    }
+
+    async def notify(event: Event) -> None:
+        data = event.data
+        title = "застряла?" if data["stuck"] else data["status_name"]
+        details = " · ".join(filter(None, (data["location"], data["text"])))
+        await bot.broadcast(f"📦 {data['name']}: {title}\n{details}".strip())
+
+    entry.async_on_unload(hass.bus.async_listen(EVENT_STATUS_CHANGED, notify))
+    entry.async_create_background_task(hass, bot.run(), f"{DOMAIN}_telegram")
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = ParcelCoordinator(hass, entry)
     await coordinator.async_load()
     coordinator.async_set_updated_data(coordinator.parcels)
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await _start_bot(hass, entry, coordinator)
     # The sidebar page appears with the integration, nothing to set up by hand.
     await async_register_panel(
         hass,

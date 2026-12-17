@@ -11,6 +11,14 @@
     "step": {
       "init": {
         "title": "Настройки",
+        "menu_options": {
+          "general": "Сроки тревоги и архива",
+          "telegram": "Telegram: подключить бота",
+          "telegram_users": "Telegram: кому разрешено"
+        }
+      },
+      "general": {
+        "title": "Сроки",
         "data": {
           "stuck_days": "Дней без движения до тревоги",
           "archive_days": "Через сколько дней после получения убрать в архив"
@@ -19,7 +27,25 @@
           "stuck_days": "Если статус не меняется столько дней, посылка помечается «Застряла?». По умолчанию 14.",
           "archive_days": "Полученная посылка пропадёт из списка через столько дней. По умолчанию 3."
         }
+      },
+      "telegram": {
+        "title": "Telegram-бот",
+        "description": "Создайте отдельного бота у @BotFather (команда /newbot) и вставьте его токен. Пустое поле отключает бота.",
+        "data": {
+          "telegram_token": "Токен бота"
+        }
+      },
+      "telegram_users": {
+        "title": "Кому разрешено",
+        "description": "Бот: {bot}. Запросы удобнее разрешать на странице «Посылки».",
+        "data": {
+          "telegram_allowed": "Разрешённые чаты"
+        }
       }
+    },
+    "error": {
+      "bad_token": "Telegram не принял токен",
+      "no_link": "Не удалось связаться с Telegram"
     }
   },
   "entity": {
@@ -40,7 +66,7 @@
   "issues": {
     "adapter_failing": {
       "title": "Источник «{name}» не отвечает",
-      "description": "Больше суток ошибка: {error}. Проверьте обновление интеграции в HACS."
+      "description": "Больше суток ошибка: {error}. Проверьте обновление интеграции в Marketplace."
     }
   },
   "services": {
@@ -63,6 +89,10 @@
         "alt_number": {
           "name": "Второй номер (местный)",
           "description": "Второй номер (местный)"
+        },
+        "carrier": {
+          "name": "Перевозчик",
+          "description": "Перевозчик"
         }
       }
     },
@@ -101,6 +131,34 @@
         "text": {
           "name": "Комментарий",
           "description": "Комментарий"
+        }
+      }
+    },
+    "telegram_access": {
+      "name": "Доступ к Telegram-боту",
+      "description": "Разрешить или отклонить чат",
+      "fields": {
+        "chat_id": {
+          "name": "ID чата",
+          "description": "ID"
+        },
+        "allow": {
+          "name": "Разрешить",
+          "description": "Да или нет"
+        }
+      }
+    },
+    "import_events": {
+      "name": "Внести данные с сайта",
+      "description": "События, скопированные со страницы перевозчика",
+      "fields": {
+        "number": {
+          "name": "Трек-номер",
+          "description": "Трек-номер"
+        },
+        "text": {
+          "name": "Текст",
+          "description": "Строки с датами"
         }
       }
     }

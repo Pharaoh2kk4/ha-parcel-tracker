@@ -11,6 +11,14 @@
     "step": {
       "init": {
         "title": "Settings",
+        "menu_options": {
+          "general": "Alert and archive terms",
+          "telegram": "Telegram: connect a bot",
+          "telegram_users": "Telegram: who is allowed"
+        }
+      },
+      "general": {
+        "title": "Terms",
         "data": {
           "stuck_days": "Days without movement before alert",
           "archive_days": "Days after delivery before archiving"
@@ -19,7 +27,25 @@
           "stuck_days": "A parcel with no movement for this long is marked as stuck. Default: 14.",
           "archive_days": "A delivered parcel leaves the list after this many days. Default: 3."
         }
+      },
+      "telegram": {
+        "title": "Telegram bot",
+        "description": "Create a separate bot at @BotFather (/newbot) and paste its token. Empty switches the bot off.",
+        "data": {
+          "telegram_token": "Bot token"
+        }
+      },
+      "telegram_users": {
+        "title": "Allowed chats",
+        "description": "Bot: {bot}. Requests are easier to answer on the parcel page.",
+        "data": {
+          "telegram_allowed": "Allowed chats"
+        }
       }
+    },
+    "error": {
+      "bad_token": "Telegram rejected the token",
+      "no_link": "Could not reach Telegram"
     }
   },
   "entity": {
@@ -40,7 +66,7 @@
   "issues": {
     "adapter_failing": {
       "title": "Source \"{name}\" is not responding",
-      "description": "Failing for over a day: {error}. Check HACS for an update."
+      "description": "Failing for over a day: {error}. Check Marketplace for an update."
     }
   },
   "services": {
@@ -63,6 +89,10 @@
         "alt_number": {
           "name": "Second (local) number",
           "description": "Second (local) number"
+        },
+        "carrier": {
+          "name": "Carrier",
+          "description": "Carrier"
         }
       }
     },
@@ -101,6 +131,34 @@
         "text": {
           "name": "Comment",
           "description": "Comment"
+        }
+      }
+    },
+    "telegram_access": {
+      "name": "Telegram bot access",
+      "description": "Allow or refuse a chat",
+      "fields": {
+        "chat_id": {
+          "name": "Chat ID",
+          "description": "ID"
+        },
+        "allow": {
+          "name": "Allow",
+          "description": "Yes or no"
+        }
+      }
+    },
+    "import_events": {
+      "name": "Import events",
+      "description": "Events copied from the carrier page",
+      "fields": {
+        "number": {
+          "name": "Tracking number",
+          "description": "Tracking number"
+        },
+        "text": {
+          "name": "Text",
+          "description": "Lines with dates"
         }
       }
     }

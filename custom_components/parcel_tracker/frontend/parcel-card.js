@@ -5,8 +5,11 @@ const esc = (v) =>
 const when = (v) =>
   v ? new Date(v).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "";
 
-const SOURCES = { cainiao: "Cainiao", uzpost: "Почта Узбекистана",
+const SOURCES = { manual: "вручную", cainiao: "Cainiao", uzpost: "Почта Узбекистана",
   mkexpress: "MK Express", myeds: "MyEDS" };
+
+const STATUSES = { pending: "Ожидает", accepted: "Принята", in_transit: "В пути",
+  customs: "Таможня", delivery: "Доставка", delivered: "Получена", problem: "Проблема" };
 
 const item = (act, label, extra = "") =>
   `<button type="button" data-act="${act}" ${extra}>${esc(label)}</button>`;
@@ -62,6 +65,9 @@ class ParcelTrackerCard extends HTMLElement {
         .bar div { height: 4px; background: var(--primary-color); }
         .problem .bar div { background: var(--error-color); }
         form { display: grid; gap: 8px; margin-top: 12px; }
+        textarea { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 8px;
+          font: inherit; border-radius: 8px; border: 1px solid var(--divider-color);
+          background: var(--card-background-color); color: var(--primary-text-color); }
         select { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px;
           border-radius: 8px; border: 1px solid var(--divider-color);
           background: var(--card-background-color); color: var(--primary-text-color); }
@@ -87,6 +93,15 @@ class ParcelTrackerCard extends HTMLElement {
       <ha-card>
         <div class="title"><h2></h2><div id="top" class="wrap"></div></div>
         <div id="list"></div>
+        <form id="paste" class="section" hidden>
+          <h3></h3>
+          <div class="note">Откройте сайт по ссылке, выделите строки событий вместе с датами,
+            скопируйте и вставьте сюда.</div>
+          <textarea name="text" rows="6" required></textarea>
+          <button type="submit">Добавить в историю</button>
+          <button type="button" data-act="paste-close">Отмена</button>
+        </form>
+        <div id="telegram"></div>
         <form class="section">
           <h3>Добавить посылку</h3>
           <input name="number" placeholder="Трек-номер *" required>
@@ -94,7 +109,7 @@ class ParcelTrackerCard extends HTMLElement {
           <input name="phone" placeholder="Телефон (необязательно)">
           <select name="carrier" aria-label="Перевозчик">
             <option value="">Перевозчик: определить по номеру</option>
-            ${Object.entries(SOURCES).map(([id, label]) =>
+            ${Object.entries(SOURCES).filter(([id]) => id !== "manual").map(([id, label]) =>
               `<option value="${id}">${label}</option>`).join("")}
           </select>
           <button type="submit">Добавить посылку</button>
@@ -102,7 +117,8 @@ class ParcelTrackerCard extends HTMLElement {
         <div class="note"></div>
         <div class="error"></div>
       </ha-card>`;
-    root.querySelector("form").addEventListener("submit", (e) => this._add(e));
+    root.querySelector("form:not(#paste)").addEventListener("submit", (e) => this._add(e));
+    root.getElementById("paste").addEventListener("submit", (e) => this._paste(e));
     root.querySelector("ha-card").addEventListener("click", (e) => this._click(e));
   }
 
@@ -122,6 +138,28 @@ class ParcelTrackerCard extends HTMLElement {
     }
   }
 
+  // The form stands outside the list, so updates do not wipe what was pasted.
+  _openPaste(number) {
+    const form = this.shadowRoot.getElementById("paste");
+    form.hidden = !number;
+    if (form.dataset.for !== number) form.reset();
+    form.dataset.for = number || "";
+    if (!number) return;
+    form.querySelector("h3").textContent = `Данные с сайта: ${number}`;
+    form.scrollIntoView({ block: "center" });
+    form.querySelector("textarea").focus();
+  }
+
+  async _paste(event) {
+    event.preventDefault();
+    const form = event.target;
+    const data = { number: form.dataset.for, text: form.querySelector("textarea").value };
+    if (await this._call("import_events", data)) {
+      form.reset();
+      this._openPaste("");
+    }
+  }
+
   async _add(event) {
     event.preventDefault();
     const form = event.target;
@@ -135,8 +173,15 @@ class ParcelTrackerCard extends HTMLElement {
     const button = event.target.closest("[data-act]");
     const row = event.target.closest("[data-number]");
     const number = row?.dataset.number;
+    const chat = event.target.closest("[data-chat]")?.dataset.chat;
+    if (button && chat) {
+      this._call("telegram_access", { chat_id: chat, allow: button.dataset.act === "tg-yes" });
+      return;
+    }
+    if (button?.dataset.act === "paste") return this._openPaste(number);
+    if (button?.dataset.act === "paste-close") return this._openPaste("");
     if (button) {
-      this._act(button.dataset.act, number);
+      this._act(button.dataset.act, number, button.dataset.status);
       return;
     }
     // A click anywhere else closes an open menu.
@@ -150,17 +195,21 @@ class ParcelTrackerCard extends HTMLElement {
     this._render();
   }
 
-  _act(act, number) {
+  _act(act, number, status) {
     const key = number || "top";
     if (act === "log") {
       this._menu = null;
       this._toggle(number);
+    } else if (act === "status-menu") {
+      this._statusMenu = true;
     } else if (act === "menu") {
+      this._statusMenu = false;
       this._menu = this._menu === key ? null : key;
     } else {
       this._menu = null;
       const name = () => this._find(number)?.attributes.parcel_name || "";
       if (act === "refresh") this._call("refresh", { number }, "Обновляю…");
+      else if (act === "status") this._call("set_status", { number, status });
       else if (act === "refresh-all") this._call("refresh", {}, "Обновляю…");
       else if (act === "rename") {
         const value = prompt("Новое название", name())?.trim();
@@ -198,9 +247,16 @@ class ParcelTrackerCard extends HTMLElement {
   }
 
   _parcelMenu() {
+    // For carriers a program cannot read: the status seen on their site.
+    if (this._statusMenu) {
+      return `<div class="menu">${Object.entries(STATUSES)
+        .map(([id, label]) => item("status", label, `data-status="${id}"`))
+        .join("")}</div>`;
+    }
     return `<div class="menu">
       ${item("refresh", "Обновить сейчас")}
       ${item("rename", "Переименовать")}
+      ${item("status-menu", "Задать статус вручную ›")}
       ${item("remove", "Удалить")}
     </div>`;
   }
@@ -290,6 +346,41 @@ class ParcelTrackerCard extends HTMLElement {
     return `<div class="src">${text}</div>`;
   }
 
+  // Official pages that only open in a person's browser.
+  _manual(a) {
+    // Only while no program source knows the parcel.
+    if ((a.sources || []).some((s) => s.found)) return "";
+    const links = (a.manual || [])
+      .map((p) => `<a href="${esc(p.url)}" target="_blank" rel="noreferrer">${esc(p.name)} ↗</a>${
+        p.note ? ` (${esc(p.note)})` : ""}`)
+      .join(" · ");
+    return links
+      ? `<div class="src">Проверить самому: ${links}</div>${
+          item("paste", "Внести данные с сайта", 'class="toggle"')}`
+      : "";
+  }
+
+  // Administrators see who asks for the bot and answer here.
+  _telegram(tg) {
+    if (!tg || !this._hass.user?.is_admin) return "";
+    const rows = tg.chats.map((c) => `
+      <div class="row" data-chat="${esc(c.id)}">
+        <div class="head">
+          <b>${esc(c.name)}</b>
+          ${c.allowed ? item("tg-no", "Убрать доступ")
+            : `${item("tg-yes", "Да")}${item("tg-no", "Нет")}`}
+        </div>
+        <div class="sub">${c.username ? `@${esc(c.username)} · ` : ""}ID ${esc(c.id)} · ${
+          c.allowed ? "доступ есть" : "просит доступ"}</div>
+      </div>`).join("");
+    const link = tg.bot
+      ? `<a href="https://t.me/${esc(tg.bot)}" target="_blank" rel="noreferrer">@${esc(tg.bot)} ↗</a>`
+      : "";
+    return `<div class="section"><h3>Telegram</h3>
+      <div class="src">Бот: ${link}. Откройте его и нажмите «Старт».</div>
+      ${rows || '<div class="note">Запросов пока нет</div>'}</div>`;
+  }
+
   _row(s) {
     const a = s.attributes;
     const number = a.tracking_number;
@@ -309,6 +400,7 @@ class ParcelTrackerCard extends HTMLElement {
         <div class="bar"><div style="width:${Number(a.progress)}%"></div></div>
         ${this._handoff(a)}
         ${this._checked(a)}
+        ${this._manual(a)}
         ${this._history(a)}
       </div>`;
   }
@@ -338,6 +430,10 @@ class ParcelTrackerCard extends HTMLElement {
       .sort((a, b) => b.attributes.progress - a.attributes.progress);
     const archive = states.find((s) => s.attributes.parcel_tracker_summary)
       ?.attributes.archive || [];
+    const tg = states.find((s) => s.attributes.parcel_tracker_summary)?.attributes.telegram;
+    const tgHtml = this._telegram(tg);
+    const tgBox = this.shadowRoot.getElementById("telegram");
+    if (tgBox.innerHTML !== tgHtml) tgBox.innerHTML = tgHtml;
     const inTransit = parcels.filter((s) => s.state !== "delivered").length;
     const title = `📦 ${this._config.title || "Посылки"} · ${inTransit} в пути`;
     const top = this._topMenu(archive.length);

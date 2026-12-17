@@ -69,3 +69,27 @@ def targets(parcel: dict) -> list[tuple[str, tuple[str, ...]]]:
         adapters = detect(other).adapters
         pairs.append((other, adapters if "uzpost" in adapters else (*adapters, "uzpost")))
     return pairs
+
+
+_EMS = "https://items.ems.post/api/publicTracking/track?language=EN&itemId={}"
+
+
+def manual_pages(number: str, phone: str | None = None) -> list[dict[str, str]]:
+    """Official pages a person can open, but a program is not let into."""
+    pages: list[dict[str, str]] = []
+    if re.fullmatch(r"SF\d{10,15}", number):
+        digits = re.sub(r"\D", "", phone or "")[-4:]
+        pages.append({
+            "name": "SF Express",
+            "url": f"https://www.sf-express.com/chn/en/waybill/waybill-detail/{number}",
+            "note": f"спросит последние 4 цифры телефона: {digits}" if digits
+                    else "спросит последние 4 цифры телефона",
+        })
+    if re.fullmatch(r"YT\d{16}", number):
+        pages.append({"name": "YunExpress",
+                      "url": f"https://www.yuntrack.com/parcelTracking?id={number}"})
+    if re.fullmatch(r"E[A-Z]\d{9}[A-Z]{2}", number):
+        pages.append({"name": "EMS", "url": _EMS.format(number)})
+    if re.fullmatch(r"[A-Z]{2}\d{9}CN", number):
+        pages.append({"name": "China Post", "url": "https://www.ems.com.cn/qps/yjcx/"})
+    return pages
