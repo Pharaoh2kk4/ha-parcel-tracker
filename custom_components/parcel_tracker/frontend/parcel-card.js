@@ -13,7 +13,7 @@ const item = (act, label, extra = "") =>
 class ParcelTrackerCard extends HTMLElement {
   setConfig(config) {
     this._config = config;
-    this._open = new Set();
+    this._open = new Set(); // parcels with the log unfolded
     this._menu = null; // "top" or a tracking number
     this._archive = true; // shown from the start, the menu can hide it
     this._shown = "";
@@ -38,6 +38,16 @@ class ParcelTrackerCard extends HTMLElement {
         .title { display: flex; justify-content: space-between; align-items: center; }
         h2 { margin: 0 0 8px; font-size: 1.2em; }
         h3 { margin: 0 0 4px; font-size: 1em; }
+        .toggle { border: none; background: none; padding: 6px 0 0; font-size: .9em;
+          color: var(--primary-color); }
+        .log { max-height: 320px; overflow-y: auto; margin-top: 6px; padding: 4px 10px 8px;
+          border: 1px solid var(--divider-color); border-radius: 8px; font-size: .9em; }
+        .day { margin: 10px 0 4px; font-weight: 600; }
+        .entry { display: flex; gap: 10px; padding: 3px 0; }
+        .time { flex: none; width: 3.2em; color: var(--secondary-text-color); }
+        .change { font-weight: 600; color: var(--primary-color); }
+        .meta { color: var(--secondary-text-color); font-size: .92em; }
+        ul { margin: 4px 0; padding-left: 20px; }
         .section { border-top: 2px solid var(--divider-color);
           margin-top: 12px; padding-top: 12px; }
         h3 + .row, h3 + .note { border-top: none; }
@@ -127,13 +137,16 @@ class ParcelTrackerCard extends HTMLElement {
       return;
     }
     if (!number || row.dataset.archived || !event.target.closest(".head, .sub")) return;
-    this._open.has(number) ? this._open.delete(number) : this._open.add(number);
+    this._toggle(number);
     this._render();
   }
 
   _act(act, number) {
     const key = number || "top";
-    if (act === "menu") {
+    if (act === "log") {
+      this._menu = null;
+      this._toggle(number);
+    } else if (act === "menu") {
       this._menu = this._menu === key ? null : key;
     } else {
       this._menu = null;
@@ -154,6 +167,10 @@ class ParcelTrackerCard extends HTMLElement {
       }
     }
     this._render();
+  }
+
+  _toggle(number) {
+    this._open.has(number) ? this._open.delete(number) : this._open.add(number);
   }
 
   _find(number) {
@@ -179,11 +196,75 @@ class ParcelTrackerCard extends HTMLElement {
     </div>`;
   }
 
+  // The "История" line and, when unfolded, the log under it.
+  _history(a) {
+    const number = a.tracking_number;
+    const open = this._open.has(number);
+    const count = (a.events || []).length;
+    const toggle = item("log", `${open ? "▾" : "▸"} История${count ? ` · событий: ${count}` : ""}`,
+      `class="toggle" aria-expanded="${open}"`);
+    const log = open
+      ? `<div class="log"><div class="meta">${this._numbers(a)}</div>${this._log(a)}</div>`
+      : "";
+    return toggle + log;
+  }
+
+  // Every number the parcel has had, oldest first.
+  _numbers(a) {
+    const all = [a.tracking_number, ...(a.numbers || []).map((n) => n.number)];
+    if (a.alt_number && !all.includes(a.alt_number)) all.push(a.alt_number);
+    return `${all.length > 1 ? "Номера" : "Номер"}: ${all.map(esc).join(" → ")}`;
+  }
+
+  // One detailed log: every scan and every status change, grouped by day.
+  _log(a) {
+    const history = a.status_history || [];
+    const used = new Set();
+    const entries = (a.events || []).map((e) => {
+      const change = history.find((h) => h.time === e.time);
+      if (change) used.add(change);
+      return { time: e.time, status: change?.status_name,
+        text: e.text_ru || e.text, original: e.text,
+        location: e.location, source: SOURCES[e.source] };
+    });
+    // Changes without a scan of their own ("stuck"), and the day it was added.
+    for (const h of history)
+      if (!used.has(h)) entries.push({ time: h.time, status: h.status_name, location: h.location });
+    for (const n of a.numbers || [])
+      entries.push({ time: n.at, status: undefined,
+        text: `Выдан новый трек-номер ${n.number}. Старый: ${n.previous}` });
+    if (a.added)
+      entries.push({ time: a.added, text: `Добавлена в список под номером ${a.tracking_number}` });
+    entries.sort((x, y) => new Date(y.time) - new Date(x.time));
+
+    let day = "";
+    return entries.map((e) => {
+      const date = new Date(e.time);
+      const current = date.toLocaleDateString("ru-RU",
+        { day: "numeric", month: "long", year: "numeric" });
+      const header = current === day ? "" : `<div class="day">${esc(current)}</div>`;
+      day = current;
+      const time = date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+      const meta = [e.location, e.source].filter(Boolean).join(" · ");
+      return `${header}<div class="entry">
+        <span class="time">${esc(time)}</span>
+        <div>
+          ${e.status ? `<div class="change">Статус: ${esc(e.status)}</div>` : ""}
+          ${e.text ? `<div title="${esc(e.original || "")}">${esc(e.text)}</div>` : ""}
+          ${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
+        </div>
+      </div>`;
+    }).join("");
+  }
+
   // The number issued when the parcel was handed to the local carrier.
   _handoff(a) {
     if (!a.alt_number) return "";
-    const carrier = a.handoff?.carrier ? ` (${a.handoff.carrier})` : "";
-    return `<div class="src">Новый номер при передаче: <b>${esc(a.alt_number)}</b>${esc(carrier)}</div>`;
+    const name = a.handoff?.carrier || "";
+    const ru = /uzbekistan|uzpost|o.?zbekiston/i.test(name) ? "Почта Узбекистана" : name;
+    const carrier = ru ? ` (${ru})` : "";
+    return `<div class="src">Новый номер при передаче: <b>${esc(a.alt_number)}</b>${esc(carrier)}
+      · старый: ${esc(a.tracking_number)}</div>`;
   }
 
   // Links go to the site that really has the parcel; before that, to where we look.
@@ -205,12 +286,6 @@ class ParcelTrackerCard extends HTMLElement {
     const number = a.tracking_number;
     const info = [a.location, a.last_event, when(a.last_event_time)]
       .filter(Boolean).join(" · ") || a.hint || "Данных пока нет";
-    const history = this._open.has(number)
-      ? `<div class="note">${esc(number)}</div>
-         <ul>${a.events
-           .map((e) => `<li>${esc(when(e.time))} — ${esc(e.location)} ${esc(e.text)}${SOURCES[e.source] ? ` · ${SOURCES[e.source]}` : ""}</li>`)
-           .join("")}</ul>`
-      : "";
     return `
       <div class="row ${s.state === "problem" ? "problem" : ""}" data-number="${esc(number)}">
         <div class="head">
@@ -225,20 +300,24 @@ class ParcelTrackerCard extends HTMLElement {
         <div class="bar"><div style="width:${Number(a.progress)}%"></div></div>
         ${this._handoff(a)}
         ${this._checked(a)}
-        ${history}
+        ${this._history(a)}
       </div>`;
   }
 
   _archiveList(archive) {
     if (!this._archive) return "";
-    const rows = archive.map((p) => `
-      <div class="row" data-number="${esc(p.number)}" data-archived="1">
+    const rows = archive.map((p) => {
+      const number = p.tracking_number;
+      return `
+      <div class="row" data-number="${esc(number)}" data-archived="1">
         <div class="head">
-          <b>${esc(p.name)}</b>
+          <b>${esc(p.parcel_name)}</b>
           ${item("remove", "Удалить")}
         </div>
-        <div class="sub">${esc(p.number)} · получена ${esc(when(p.delivered_at))}</div>
-      </div>`).join("");
+        <div class="sub">${esc(number)} · получена ${esc(when(p.delivered_at))}</div>
+        ${this._history(p)}
+      </div>`;
+    }).join("");
     return `<div class="section"><h3>Архив (${archive.length})</h3>${
       rows || '<div class="note">Архив пуст</div>'}</div>`;
   }
@@ -262,7 +341,12 @@ class ParcelTrackerCard extends HTMLElement {
     this._shown = title + top + list;
     this.shadowRoot.querySelector("h2").textContent = title;
     this.shadowRoot.getElementById("top").innerHTML = top;
-    this.shadowRoot.getElementById("list").innerHTML = list;
+    const box = this.shadowRoot.getElementById("list");
+    const scroll = new Map([...box.querySelectorAll(".log")]
+      .map((el) => [el.closest("[data-number]").dataset.number, el.scrollTop]));
+    box.innerHTML = list;
+    for (const el of box.querySelectorAll(".log"))
+      el.scrollTop = scroll.get(el.closest("[data-number]").dataset.number) || 0;
   }
 }
 

@@ -4,11 +4,17 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 from custom_components.parcel_tracker.adapters import cainiao, uzpost
+from custom_components.parcel_tracker.translate import russian
 from custom_components.parcel_tracker.const import Status
 from custom_components.parcel_tracker.detector import detect, targets
 from custom_components.parcel_tracker.models import Event
 from custom_components.parcel_tracker.normalizer import normalize
-from custom_components.parcel_tracker.timeline import current_status, merge
+from custom_components.parcel_tracker.timeline import (
+    current_status,
+    merge,
+    record_handoff,
+    status_history,
+)
 
 NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
 
@@ -72,6 +78,18 @@ def test_cainiao_pauses_after_captcha():
     assert len(calls) == 1
 
 
+def test_russian_texts():
+    assert russian("LH_DEPART", "Departed from origin country", "in_transit") == (
+        "Отправлена из страны отправления")
+    assert russian("SC_OUTBOUND_SUCCESS", "[Xiaoshan District] Departed", None) == (
+        "Покинула сортировочный центр (Xiaoshan District)")
+    assert russian("", "Return item from customs", "in_transit") == "Выпущена таможней"
+    assert russian("", "Final delivery", "delivered") == "Вручена получателю"
+    assert russian("", "到达海关", "customs") == "Таможенное оформление"
+    assert russian("", "qwerty", None) == "Новое событие от перевозчика"
+    assert russian("", "Принято в ОПС", "accepted") == "Принято в ОПС"
+
+
 def test_cainiao_handoff():
     entry = {"mailNo": "LP00123456789012", "realMailNo": "PostNL 3SDFC0123456789",
              "destCpInfo": {"cpName": "PostNL"}}
@@ -101,6 +119,29 @@ def test_uzpost_parse_both_shapes():
         {"date": "2026-12-15T10:00:00Z", "status_ru": "Передано курьеру"}]}}}
     assert [e.status for e in uzpost.parse(local)] == [Status.DELIVERY]
     assert uzpost.parse({"header": None, "shipox": None, "gdeposilka": None}) == []
+
+
+def test_status_history():
+    events = [event(9, Status.ACCEPTED), event(7, Status.IN_TRANSIT),
+              event(6, Status.IN_TRANSIT), event(5, None), event(3, Status.DELIVERED),
+              event(2, Status.IN_TRANSIT)]
+    changes = status_history(events, False, 14)
+    assert [c["status"] for c in changes] == ["accepted", "in_transit", "delivered"]
+    assert changes[1]["time"] == events[1].time.isoformat()
+    stuck = status_history([event(20, Status.CUSTOMS)], True, 14)
+    assert [c["status"] for c in stuck] == ["customs", "problem"]
+    assert stuck[1]["time"] == (NOW - timedelta(days=6)).isoformat()
+    assert status_history([], False, 14) == []
+
+
+def test_handoff_keeps_old_numbers():
+    parcel = {"number": "LP00123456789012"}
+    record_handoff(parcel, {"number": "RB123456789CN", "carrier": ""}, NOW)
+    record_handoff(parcel, {"number": "RB123456789CN", "carrier": ""}, NOW)
+    record_handoff(parcel, {"number": "CC123456789UZ", "carrier": ""}, NOW)
+    assert parcel["alt_number"] == "CC123456789UZ"
+    assert [(n["previous"], n["number"]) for n in parcel["numbers"]] == [
+        ("LP00123456789012", "RB123456789CN"), ("RB123456789CN", "CC123456789UZ")]
 
 
 def test_timeline():

@@ -33,7 +33,8 @@ from .const import (
 )
 from .detector import clean_number, detect, targets
 from .models import Event
-from .timeline import current_status, merge
+from .timeline import current_status, merge, record_handoff
+from .translate import russian
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,8 +154,7 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 # checked in this same cycle.
                 for parcel in due:
                     if new := adapter.handoffs.pop(parcel["number"], None):
-                        parcel["alt_number"] = new["number"]
-                        parcel["handoff"] = new
+                        record_handoff(parcel, new, now)
                 for code, events in results.items():
                     if code in owners:
                         found[owners[code]].extend(events)
@@ -201,7 +201,7 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 "old_status": str(old),
                 "new_status": status.value,
                 "status_name": STATUS_RU[status],
-                "text": last.text if last else "",
+                "text": russian(last.code, last.text, last.status) if last else "",
                 "location": last.location if last else "",
                 "stuck": stuck,
             },

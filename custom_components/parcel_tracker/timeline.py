@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .const import Status
 from .models import Event
@@ -31,3 +31,44 @@ def current_status(
     if (now - last_movement).days >= stuck_days:
         return Status.PROBLEM, True
     return status, False
+
+
+def status_history(events: list[Event], stuck: bool, stuck_days: int) -> list[dict]:
+    """When the status changed and to what, oldest first.
+
+    Times are the carrier's own event times, not the time of our poll.
+    `events` must be sorted oldest first.
+    """
+    changes: list[dict] = []
+    for event in events:
+        if event.status is None:
+            continue
+        if not changes or changes[-1]["status"] != event.status.value:
+            changes.append({
+                "time": event.time.isoformat(),
+                "status": event.status.value,
+                "location": event.location,
+                "source": event.source,
+            })
+        if event.status is Status.DELIVERED:
+            break  # later scans do not take "delivered" back
+    if stuck and events:
+        changes.append({
+            "time": (events[-1].time + timedelta(days=stuck_days)).isoformat(),
+            "status": Status.PROBLEM.value,
+            "location": "",
+            "source": "",
+        })
+    return changes
+
+
+def record_handoff(parcel: dict, new: dict[str, str], now: datetime) -> None:
+    """Switch to the new number, keeping every earlier one in the history."""
+    current = parcel.get("alt_number") or parcel["number"]
+    if new["number"] in (current, parcel["number"]):
+        return
+    parcel.setdefault("numbers", []).append(
+        {**new, "previous": current, "at": now.isoformat()}
+    )
+    parcel["alt_number"] = new["number"]
+    parcel["handoff"] = new

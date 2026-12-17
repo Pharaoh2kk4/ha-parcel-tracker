@@ -14,6 +14,9 @@ from .adapters import ADAPTERS
 from .const import DOMAIN, EVENTS_IN_ATTRIBUTES, PROGRESS, STATUS_RU, Status
 from .coordinator import ParcelCoordinator
 from .detector import targets
+from .models import Event
+from .timeline import status_history
+from .translate import russian
 
 
 def _sources(parcel: dict) -> list[dict]:
@@ -60,10 +63,52 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities) -> N
     sync()
 
 
+def _details(parcel: dict, stuck_days: int, limit: int = EVENTS_IN_ATTRIBUTES) -> dict:
+    """What the card shows for a parcel, active or archived."""
+    # Translated on the way out, so already stored events are covered too.
+    events = [
+        {**e, "text_ru": russian(e["code"], e["text"], e["status"])}
+        for e in parcel["events"]
+    ]
+    last = events[-1] if events else {}
+    status = Status(parcel["status"])
+    since = datetime.fromisoformat(last.get("time") or parcel["added"])
+    changes = status_history(
+        [Event.from_dict(e) for e in events], parcel["stuck"], stuck_days
+    )
+    # The phone number is deliberately not exposed.
+    return {
+        "tracking_number": parcel["number"],
+        "alt_number": parcel.get("alt_number"),
+        "parcel_name": parcel["name"],
+        "carrier": parcel["carrier"],
+        "sources": _sources(parcel),
+        "handoff": parcel.get("handoff"),
+        "numbers": parcel.get("numbers", []),
+        "checked_at": parcel.get("checked_at"),
+        "hint": parcel["hint"] if not events else "",
+        "status_name": STATUS_RU[status],
+        "progress": PROGRESS[status],
+        "stuck": parcel["stuck"],
+        "days_without_movement": max((dt_util.utcnow() - since).days, 0),
+        "location": last.get("location", ""),
+        "last_event": last.get("text_ru", ""),
+        "last_event_time": last.get("time"),
+        "added": parcel["added"],
+        "status_history": [
+            {**change, "status_name": STATUS_RU[Status(change["status"])]}
+            for change in changes[::-1]
+        ],
+        "events": events[::-1][:limit],
+    }
+
+
 class ParcelSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = [s.value for s in Status]
     _attr_translation_key = "parcel"
+    # Long logs are for the card; keeping them out of the recorder database.
+    _unrecorded_attributes = frozenset({"events", "status_history"})
     _attr_icon = "mdi:package-variant-closed"
 
     def __init__(self, coordinator: ParcelCoordinator, number: str) -> None:
@@ -94,36 +139,14 @@ class ParcelSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
         parcel = self._parcel
         if not parcel:
             return {}
-        events = parcel["events"]
-        last = events[-1] if events else {}
-        status = Status(parcel["status"])
-        since = datetime.fromisoformat(last.get("time") or parcel["added"])
-        # The phone number is deliberately not exposed.
-        return {
-            "parcel_tracker": True,
-            "tracking_number": self._number,
-            "alt_number": parcel.get("alt_number"),
-            "parcel_name": parcel["name"],
-            "carrier": parcel["carrier"],
-            "sources": _sources(parcel),
-            "handoff": parcel.get("handoff"),
-            "checked_at": parcel.get("checked_at"),
-            "hint": parcel["hint"] if not events else "",
-            "status_name": STATUS_RU[status],
-            "progress": PROGRESS[status],
-            "stuck": parcel["stuck"],
-            "days_without_movement": max((dt_util.utcnow() - since).days, 0),
-            "location": last.get("location", ""),
-            "last_event": last.get("text", ""),
-            "last_event_time": last.get("time"),
-            "events": events[::-1][:EVENTS_IN_ATTRIBUTES],
-        }
+        return {"parcel_tracker": True, **_details(parcel, self.coordinator.stuck_days)}
 
 
 class InTransitSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
     _attr_name = "Посылки в пути"
     _attr_unique_id = f"{DOMAIN}_in_transit_count"
     _attr_icon = "mdi:truck-delivery"
+    _unrecorded_attributes = frozenset({"archive"})
 
     def __init__(self, coordinator: ParcelCoordinator) -> None:
         super().__init__(coordinator)
@@ -140,8 +163,11 @@ class InTransitSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
         return {
             "parcel_tracker_summary": True,
             "archive": [
-                {k: p.get(k) for k in ("number", "name", "delivered_at")}
-                for p in archived[:50]
+                {
+                    **_details(p, self.coordinator.stuck_days, limit=50),
+                    "delivered_at": p["delivered_at"],
+                }
+                for p in archived[:30]
             ],
         }
 
