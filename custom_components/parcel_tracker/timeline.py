@@ -9,12 +9,18 @@ from .const import Status
 from .models import Event
 
 
+ONCE = ("fadcargo",)
+
+
 def merge(old: Iterable[Event], new: Iterable[Event]) -> list[Event]:
     """Union of both lists, oldest first. Stored events are never dropped."""
     unique: dict[tuple, Event] = {}
     for event in (*old, *new):
         minute = int(event.time.timestamp() // 60)
-        unique[(minute, event.source, event.text.strip().lower())] = event
+        if event.source in ONCE:  # no reliable time: the first sighting stays
+            unique.setdefault((None, event.source, event.text.strip().lower()), event)
+        else:
+            unique[(minute, event.source, event.text.strip().lower())] = event
     return sorted(unique.values(), key=lambda e: e.time)
 
 

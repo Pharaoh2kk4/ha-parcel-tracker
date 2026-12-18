@@ -7,7 +7,7 @@ add:
     carrier:
       selector:
         select:
-          options: [auto, cainiao, uzpost, mkexpress, myeds, sf, yunexpress, ems, chinapost]
+          options: [auto, cainiao, uzpost, mkexpress, myeds, fadcargo, fargo, sf, yunexpress, ems, chinapost]
 remove:
   fields:
     number: {required: true, selector: {text: }}

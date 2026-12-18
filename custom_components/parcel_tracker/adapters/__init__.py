@@ -5,12 +5,15 @@ Then add its number pattern to detector.py.
 
 from .base import Adapter, AdapterError
 from .cainiao import CainiaoAdapter
+from .fadcargo import FadCargoAdapter
+from .fargo import FargoAdapter
 from .mkexpress import MkExpressAdapter
 from .myeds import MyEdsAdapter
 from .uzpost import UzPostAdapter
 
 ADAPTERS: tuple[type[Adapter], ...] = (
     CainiaoAdapter, UzPostAdapter, MkExpressAdapter, MyEdsAdapter,
+    FadCargoAdapter, FargoAdapter,
 )
 
 __all__ = ["ADAPTERS", "Adapter", "AdapterError"]

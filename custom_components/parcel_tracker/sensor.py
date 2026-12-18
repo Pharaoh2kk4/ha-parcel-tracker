@@ -83,6 +83,12 @@ def _details(parcel: dict, stuck_days: int, limit: int = EVENTS_IN_ATTRIBUTES) -
         "parcel_name": parcel["name"],
         "carrier": parcel["carrier"],
         "sources": _sources(parcel),
+        "unavailable": [
+            {"name": adapter.name, "url": adapter.page_url.format(code)}
+            for code, adapters in targets(parcel)
+            for adapter in ADAPTERS
+            if adapter.id in adapters and adapter.id in parcel.get("unavailable", [])
+        ],
         "manual": [
             page
             for code in filter(None, (parcel["number"], parcel.get("alt_number")))

@@ -20,6 +20,7 @@ INTERVAL_NORMAL = (180, 45)
 INTERVAL_DELIVERY = (60, 15)
 
 HEALTH_ERROR_HOURS = 24
+MIN_REFRESH_MINUTES = 10  # "Обновить" is not a way to hammer a carrier
 EVENTS_IN_ATTRIBUTES = 200
 
 

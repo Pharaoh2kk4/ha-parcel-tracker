@@ -30,9 +30,15 @@ class Adapter:
     async def get_json(
         self, url: str, params: dict | None = None, headers: dict | None = None
     ) -> tuple[int, Any]:
+        return await self._json("GET", url, params=params, headers=headers)
+
+    async def post_json(self, url: str, body: dict) -> tuple[int, Any]:
+        return await self._json("POST", url, json=body)
+
+    async def _json(self, method: str, url: str, **kwargs) -> tuple[int, Any]:
         try:
-            async with self._session.get(
-                url, params=params, headers=headers, timeout=TIMEOUT
+            async with self._session.request(
+                method, url, timeout=TIMEOUT, **kwargs
             ) as resp:
                 status = resp.status
                 try:

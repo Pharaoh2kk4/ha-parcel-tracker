@@ -6,7 +6,7 @@ const when = (v) =>
   v ? new Date(v).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "";
 
 const SOURCES = { manual: "вручную", cainiao: "Cainiao", uzpost: "Почта Узбекистана",
-  mkexpress: "MK Express", myeds: "MyEDS" };
+  mkexpress: "MK Express", myeds: "MyEDS", fadcargo: "FAD Cargo", fargo: "Fargo" };
 
 const MANUAL = { sf: "SF Express", yunexpress: "YunExpress", ems: "EMS",
   chinapost: "China Post" };
@@ -283,6 +283,11 @@ class ParcelTrackerCard extends HTMLElement {
       else if (act === "rename") {
         const value = prompt("Новое название", name())?.trim();
         if (value) this._call("add", { number, name: value });
+      } else if (act === "alt") {
+        const value = prompt(
+          "Новый номер, который выдали при передаче посылки (например, в Почте Узбекистана). " +
+          "Старый номер останется в истории.", this._find(number)?.attributes.alt_number || "")?.trim();
+        if (value) this._call("add", { number, alt_number: value }, "Проверяю…");
       } else if (act === "remove") {
         if (confirm(`Удалить посылку ${number} вместе с историей?`))
           this._call("remove", { number });
@@ -325,6 +330,7 @@ class ParcelTrackerCard extends HTMLElement {
     return `<div class="menu">
       ${item("refresh", "Обновить сейчас")}
       ${item("rename", "Переименовать")}
+      ${item("alt", "Номер, выданный при передаче")}
       ${item("status-menu", "Задать статус вручную ›")}
       ${item("remove", "Удалить")}
     </div>`;
@@ -417,19 +423,25 @@ class ParcelTrackerCard extends HTMLElement {
 
   // Official pages that only open in a person's browser.
   _manual(a) {
-    // Only while no program source knows the parcel.
-    if ((a.sources || []).some((s) => s.found) || !(a.manual || []).length) return "";
-    const links = a.manual
+    // A source that fails now, and pages only a person can open while no
+    // program source knows the parcel.
+    const down = a.unavailable || [];
+    const found = (a.sources || []).some((s) => s.found);
+    const pages = [...down, ...(found ? [] : a.manual || [])];
+    if (!pages.length) return "";
+    const links = pages
       .map((p) => `<a href="${esc(p.url)}" data-manual target="_blank" rel="noreferrer">${
         esc(p.name)} ↗</a>${p.note ? ` (${esc(p.note)})` : ""}`)
       .join(" · ");
-    const names = a.manual.map((p) => esc(p.name)).join(", ");
+    const names = pages.map((p) => esc(p.name)).join(", ");
     const done = (a.events || []).some((e) => e.source === "manual");
-    const title = done
-      ? "Данные внесены с сайта. Чтобы обновить, откройте его снова"
-      : `⚠ Нужно ваше участие: ${names} не отвечает программе`;
+    const title = down.length
+      ? `⚠ Источник недоступен: ${down.map((p) => esc(p.name)).join(", ")}. ` +
+        "Проверить можно самому"
+      : done ? "Данные внесены с сайта. Чтобы обновить, откройте его снова"
+        : `⚠ Нужно ваше участие: ${names} не отвечает программе`;
     return `<div class="need"><div>${title}</div>
-      <div>1. Откройте: ${links} и пройдите проверку.</div>
+      <div>1. Откройте: ${links} и пройдите проверку, если спросят.</div>
       <div>2. Нажмите там закладку
         <a class="mark" href="${esc(bookmarklet(`${location.origin}/parcel-tracker`))}"
           title="Перетащите на панель закладок">📌 Отправить в HA</a>
@@ -464,10 +476,12 @@ class ParcelTrackerCard extends HTMLElement {
           <b>${esc(c.name)}</b>
           ${c.allowed ? item("tg-no", "Убрать доступ")
             : c.denied ? item("tg-unblock", "Разблокировать")
-              : `${item("tg-yes", "Да")}${item("tg-no", "Нет")}`}
+              : c.asked === false ? ""
+                : `${item("tg-yes", "Да")}${item("tg-no", "Нет")}`}
         </div>
         <div class="sub">${c.username ? `@${esc(c.username)} · ` : ""}ID ${esc(c.id)} · ${
-          c.allowed ? "доступ есть" : c.denied ? "заблокирован" : "просит доступ"}</div>
+          c.allowed ? "доступ есть" : c.denied ? "заблокирован"
+            : c.asked === false ? "разблокирован, ждём «Старт»" : "просит доступ"}</div>
       </div>`).join("");
     const link = tg.bot
       ? `<a href="https://t.me/${esc(tg.bot)}" target="_blank" rel="noreferrer">@${esc(tg.bot)} ↗</a>`
@@ -534,7 +548,7 @@ class ParcelTrackerCard extends HTMLElement {
     // Telegram has its own tab, for administrators only.
     const admin = !!this._hass.user?.is_admin;
     const onTg = admin && this._tab === "telegram";
-    const waiting = (tg?.chats || []).filter((c) => !c.allowed && !c.denied).length;
+    const waiting = (tg?.chats || []).filter((c) => !c.allowed && !c.denied && c.asked !== false).length;
     const tabs = admin ? `<div class="tabs">${[["parcels", "Посылки"],
       ["telegram", `Telegram${waiting ? ` (${waiting})` : ""}`]]
       .map(([id, label]) => item("tab", label,

@@ -26,6 +26,10 @@ HELP = ("Пришлите трек-номер и, если нужно, назв�
         "Кнопки внизу показывают ваши посылки.")
 WAIT = "Запрос отправлен. Дождитесь разрешения в Home Assistant."
 
+START = "▶️ Старт"
+START_KEYBOARD = {"keyboard": [[{"text": START}]], "resize_keyboard": True,
+                  "input_field_placeholder": "Нажмите «Старт»"}
+
 PARCELS, ARCHIVE, ADD, HELP_BUTTON = "📦 Посылки", "🗄 Архив", "➕ Добавить", "❓ Помощь"
 KEYBOARD = {"keyboard": [[{"text": PARCELS}, {"text": ARCHIVE}],
                          [{"text": ADD}, {"text": HELP_BUTTON}]],
@@ -73,6 +77,9 @@ def parcel_screen(p: dict) -> Screen:
     last = " · ".join(filter(None, (
         p.get("location"), p.get("last_event"), _when(p.get("last_event_time")))))
     lines.append(last or p.get("hint") or "Данных пока нет")
+    if p.get("unavailable"):
+        names = ", ".join(sorted({s["name"] for s in p["unavailable"]}))
+        lines.append(f"⚠ Источник недоступен: {names}")
     if p.get("checked_at"):
         lines.append(f"Проверено: {_when(p['checked_at'])}")
     for page in [*p.get("sources", []), *p.get("manual", [])]:
@@ -126,7 +133,7 @@ async def call(session, token: str, method: str, data: dict | None = None,
 
 
 class Access:
-    """Who wrote to the bot and who may use it. {chat id: {name, username, denied}}"""
+    """Who wrote to the bot and who may use it. {chat id: {name, username, denied, asked}}"""
 
     KEEP = 20  # strangers must not fill the list
 
@@ -134,11 +141,18 @@ class Access:
         self.chats = chats
         self.allowed = {str(chat) for chat in allowed}
 
-    def seen(self, chat_id: str, name: str, username: str) -> bool:
+    def waiting(self, chat_id: str) -> bool:
+        """Has pressed Start and gets no answer from the administrator yet."""
+        entry = self.chats.get(chat_id)
+        return bool(entry and entry.get("asked", True) and not entry.get("denied")
+                    and chat_id not in self.allowed)
+
+    def seen(self, chat_id: str, name: str, username: str, asks: bool = False) -> bool:
         """Remember a sender. True if the list changed."""
         old = self.chats.get(chat_id)
         new = {"name": name, "username": username,
-               "denied": bool(old and old.get("denied"))}
+               "denied": bool(old and old.get("denied")),
+               "asked": asks or bool(old and old.get("asked", True))}
         if old == new:
             return False
         self.chats.pop(chat_id, None)
@@ -155,8 +169,8 @@ class Access:
         (self.allowed.add if allow else self.allowed.discard)(chat_id)
 
     def unblock(self, chat_id: str) -> None:
-        """Back to waiting: access has to be given again."""
-        self.chats[chat_id]["denied"] = False
+        """No access yet: the person has to press Start again."""
+        self.chats[chat_id].update(denied=False, asked=False)
         self.allowed.discard(chat_id)
 
     def denied(self, chat_id: str) -> bool:
@@ -167,6 +181,7 @@ class Access:
         rows = [
             {"id": chat, "name": e["name"], "username": e["username"],
              "allowed": chat in self.allowed,
+             "asked": e.get("asked", True),
              "denied": bool(e.get("denied")) and chat not in self.allowed}
             for chat, e in self.chats.items()
         ]
@@ -199,13 +214,17 @@ class Bot:
             return None
         chat_id = str(chat.get("id"))
         person = " ".join(filter(None, (chat.get("first_name"), chat.get("last_name"))))
-        is_new = chat_id not in self.access.chats
-        if self.access.seen(chat_id, person or chat_id, chat.get("username") or ""):
-            waiting = is_new and chat_id not in self.access.allowed
-            await self._changed(chat_id if waiting else None)
-        if chat_id not in self.access.allowed:
-            # One answer to the first message, then silence until allowed.
-            return (WAIT, {"remove_keyboard": True}) if is_new else None
+        allowed = chat_id in self.access.allowed
+        start = message["text"] == START or message["text"].split()[0:1] == ["/start"]
+        if not allowed and not start and chat_id not in self.access.chats:
+            return None
+        asks = (start and not allowed and not self.access.denied(chat_id)
+                and not self.access.waiting(chat_id))
+        if self.access.seen(chat_id, person or chat_id, chat.get("username") or "", asks):
+            await self._changed(chat_id if asks else None)
+        if not allowed:
+            # Only Start does anything, once per request.
+            return (WAIT, {"remove_keyboard": True}) if asks else None
         words = message["text"].split()
         first = words[0] if words else ""
         if message["text"] == PARCELS or first == "/list":
@@ -252,7 +271,9 @@ class Bot:
         await self.send(chat_id, f"Доступ разрешён.\n{HELP}", KEYBOARD)
 
     async def unblocked(self, chat_id: str) -> None:
-        await self.send(chat_id, f"Вас разблокировали. {WAIT}")
+        await self.send(
+            chat_id, "Вас разблокировали. Нажмите «Старт», чтобы запросить доступ.",
+            START_KEYBOARD)
 
     async def close(self, chat_id: str) -> None:
         """Refused or revoked: take the menu away."""
@@ -280,8 +301,14 @@ class Bot:
                     data["reply_markup"] = screen[1]
                 await self._call("editMessageText", data)
         elif message := update.get("message"):
+            chat = message.get("chat") or {}
+            chat_id = str(chat.get("id"))
             if screen := await self.reply_to(message):
-                await self.send(str(message["chat"]["id"]), *screen)
+                await self.send(chat_id, *screen)
+            elif chat.get("type") == "private" and chat_id not in self.access.allowed:
+                # Telegram cannot lock the input field, so the message is removed.
+                await self._call("deleteMessage", {
+                    "chat_id": chat_id, "message_id": message.get("message_id")})
 
     async def broadcast(self, text: str) -> None:
         for chat_id in list(self.access.allowed):

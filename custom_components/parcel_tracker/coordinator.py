@@ -7,6 +7,7 @@ import logging
 import random
 from datetime import datetime, timedelta
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -27,6 +28,7 @@ from .const import (
     HEALTH_ERROR_HOURS,
     INTERVAL_DELIVERY,
     INTERVAL_NORMAL,
+    MIN_REFRESH_MINUTES,
     STATUS_RU,
     TICK_MINUTES,
     Status,
@@ -63,12 +65,19 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         self.telegram: dict | None = None  # set when a bot is connected
         self._store: Store = Store(hass, 1, DOMAIN)
         self._lock = asyncio.Lock()
+        self._weekly_at: datetime | None = None
 
     async def async_load(self) -> None:
-        self.parcels = (await self._store.async_load() or {}).get("parcels", {})
+        data = await self._store.async_load() or {}
+        self.parcels = data.get("parcels", {})
+        saved = data.get("weekly")
+        self._weekly_at = datetime.fromisoformat(saved) if saved else dt_util.utcnow()
 
     async def _save(self) -> None:
-        await self._store.async_save({"parcels": self.parcels})
+        await self._store.async_save({
+            "parcels": self.parcels,
+            "weekly": self._weekly_at.isoformat() if self._weekly_at else None,
+        })
 
     def _get(self, number: str) -> dict:
         parcel = self.parcels.get(clean_number(number))
@@ -136,8 +145,22 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         self.async_set_updated_data(self.parcels)
 
     async def async_force_refresh(self, number: str | None = None) -> None:
-        targets = [self._get(number)] if number else self.parcels.values()
-        for parcel in targets:
+        wanted = [self._get(number)] if number else list(self.parcels.values())
+        now = dt_util.utcnow()
+        pause = timedelta(minutes=MIN_REFRESH_MINUTES)
+        ready = [
+            p for p in wanted
+            if not p.get("polled_at") or now - datetime.fromisoformat(p["polled_at"]) >= pause
+        ]
+        if wanted and not ready:
+            wait = MIN_REFRESH_MINUTES - int(
+                (now - datetime.fromisoformat(wanted[0]["polled_at"])).total_seconds() // 60
+            )
+            raise ServiceValidationError(
+                f"Только что проверяли: перевозчика не стоит беспокоить чаще раза в "
+                f"{MIN_REFRESH_MINUTES} минут. Подождите около {max(wait, 1)} мин."
+            )
+        for parcel in ready:
             parcel["next_check"] = None
         await self.async_refresh()
 
@@ -153,6 +176,7 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             ]
             found: dict[str, list[Event]] = {p["number"]: [] for p in due}
             answered: set[str] = set()  # parcels at least one source replied for
+            down: dict[str, set[str]] = {p["number"]: set() for p in due}
             for key, adapter in self.adapters.items():
                 wanted: dict[str, str | None] = {}
                 owners: dict[str, str] = {}
@@ -173,6 +197,9 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 for parcel in due:
                     if new := adapter.handoffs.pop(parcel["number"], None):
                         record_handoff(parcel, new, now)
+                for code, owner in owners.items():
+                    if error and code not in results:
+                        down[owner].add(key)
                 for code, events in results.items():
                     if code in owners:
                         found[owners[code]].extend(events)
@@ -182,6 +209,8 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
             for parcel in due:
                 if self.parcels.get(parcel["number"]) is not parcel:
                     continue  # removed while we were polling
+                parcel["unavailable"] = sorted(down[parcel["number"]])
+                parcel["polled_at"] = now.isoformat()
                 self._apply(parcel, found[parcel["number"]])
                 if parcel["number"] in answered:
                     parcel["checked_at"] = now.isoformat()
@@ -194,8 +223,50 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
                 parcel["next_check"] = (now + timedelta(minutes=minutes)).isoformat()
 
             self._housekeeping(now)
+            if self._weekly_at and now - self._weekly_at >= timedelta(days=7):
+                await self._weekly_check()
+                self._weekly_at = now
             await self._save()
             return self.parcels
+
+    async def _weekly_check(self) -> None:
+        """A changed site may answer "nothing" without any error.
+
+        So once a week each source is asked about numbers it knew before. This
+        runs here, the numbers go nowhere but to that source.
+        """
+        for key, adapter in self.adapters.items():
+            known: dict[str, str | None] = {}
+            for parcel in self.parcels.values():
+                if any(e["source"] == key for e in parcel["events"]):
+                    for code, adapters in targets(parcel):
+                        if key in adapters:
+                            known[code] = parcel.get("phone")
+            if not known:
+                continue
+            try:
+                results, error = await adapter.fetch_many(dict(list(known.items())[-3:]))
+            except Exception:
+                _LOGGER.exception("Проверка источника %s не выполнена", key)
+                continue
+            issue = f"silent_{key}"
+            if error or any(results.values()):  # errors have their own notice
+                ir.async_delete_issue(self.hass, DOMAIN, issue)
+                persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_{issue}")
+                continue
+            persistent_notification.async_create(
+                self.hass,
+                f"Источник «{adapter.name}» не отдаёт данные по номерам, которые знал "
+                "раньше. Возможно, сайт изменился. Проверьте обновление интеграции.",
+                title="Посылки: источник молчит",
+                notification_id=f"{DOMAIN}_{issue}",
+            )
+            ir.async_create_issue(
+                self.hass, DOMAIN, issue, is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="adapter_silent",
+                translation_placeholders={"name": adapter.name},
+            )
 
     def _apply(self, parcel: dict, new: list[Event]) -> None:
         events = merge((Event.from_dict(e) for e in parcel["events"]), new)
@@ -242,11 +313,20 @@ class ParcelCoordinator(DataUpdateCoordinator[dict[str, dict]]):
         if error is None:
             health.update(last_success=now, failing_since=None, last_error=None)
             ir.async_delete_issue(self.hass, DOMAIN, issue)
+            persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_down_{key}")
             return
         _LOGGER.warning("Источник %s: %s", key, error)
         health["last_error"] = error
         health["failing_since"] = health["failing_since"] or now
         if self.is_failing(key):
+            persistent_notification.async_create(
+                self.hass,
+                f"Источник «{self.adapters[key].name}» больше суток отвечает ошибкой: "
+                f"{error}. Проверьте обновление интеграции в Marketplace. Посылки "
+                "можно проверить вручную по ссылке на карточке.",
+                title="Посылки: источник не отвечает",
+                notification_id=f"{DOMAIN}_down_{key}",
+            )
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,

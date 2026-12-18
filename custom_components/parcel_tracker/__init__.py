@@ -38,7 +38,7 @@ from .telegram import call as tg_call
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.14"
+CARD_VERSION = "0.1.15"
 PANEL_PATH = "parcel-tracker"
 
 
@@ -209,7 +209,10 @@ async def _start_bot(
         ]
 
     async def refresh(number: str) -> None:
-        await coordinator.async_force_refresh(number)
+        try:
+            await coordinator.async_force_refresh(number)
+        except ServiceValidationError:
+            pass  # asked a moment ago, the screen shows what is known
 
     bot = Bot(
         async_get_clientsession(hass), token,

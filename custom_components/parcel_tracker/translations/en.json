@@ -67,6 +67,10 @@
     "adapter_failing": {
       "title": "Source \"{name}\" is not responding",
       "description": "Failing for over a day: {error}. Check Marketplace for an update."
+    },
+    "adapter_silent": {
+      "title": "Source {name} returns no data",
+      "description": "Weekly check: nothing for numbers it knew before. The site may have changed or dropped old records."
     }
   },
   "services": {

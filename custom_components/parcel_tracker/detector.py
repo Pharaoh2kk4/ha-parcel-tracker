@@ -48,8 +48,8 @@ def detect(number: str) -> Detection:
 # a number is never sent to a company that may have nothing to do with it.
 # These let only a person in: picking one adds its page to the parcel.
 MANUAL = ("sf", "yunexpress", "ems", "chinapost")
-CHOICES = ("cainiao", "uzpost", "mkexpress", "myeds", *MANUAL)
-CARGO = ("mkexpress", "myeds")
+CARGO = ("mkexpress", "myeds", "fadcargo", "fargo")
+CHOICES = ("cainiao", "uzpost", *CARGO, *MANUAL)
 
 
 def _adapters(number: str, choice: str | None) -> tuple[str, ...]:

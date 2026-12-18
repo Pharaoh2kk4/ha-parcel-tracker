@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from custom_components.parcel_tracker.adapters import cainiao, mkexpress, myeds, uzpost
+from custom_components.parcel_tracker.adapters import cainiao, fadcargo, fargo, mkexpress, myeds, uzpost
 from custom_components.parcel_tracker.detector import manual_pages, targets
 from custom_components.parcel_tracker.telegram import Access, Bot
 from custom_components.parcel_tracker.manual import parse_pasted
@@ -210,6 +210,8 @@ def test_telegram_only_for_allowed():
     # a stranger gets one answer, then silence, and sees nothing
     assert "Запрос отправлен" in say(2, "/start")
     assert say(2, "LP00123456789012") is None and say(2, "📦 Посылки") is None
+    assert say(2, "/start") is None  # one request at a time
+    assert say(3, "привет") is None and "3" not in access.chats  # only Start counts
     assert press("2", "p:LP00123456789012") is None
     assert [r for r in requests if r] == ["2"]
 
@@ -229,9 +231,40 @@ def test_telegram_only_for_allowed():
     assert access.listing()[-1]["denied"]
     access.unblock("2")
     assert not access.listing()[0]["denied"] and not access.listing()[0]["allowed"]
-    assert say(2, "/list") is None
+    assert not access.listing()[0]["asked"] and say(2, "/list") is None
+    assert "Запрос отправлен" in say(2, "▶️ Старт")
+    assert access.waiting("2") and [r for r in requests if r] == ["2", "2"]
     access.decide("2", True)
     assert say(2, "/list") == "Ваши посылки: 1"
+
+
+def test_fargo_and_fad_answers():
+    got = fargo.parse({"data": {"list": [
+        {"status": "in_transit", "date": "2026-12-10T10:00:00+05:00"},
+        {"status": "update", "date": "2026-12-10T11:00:00+05:00"},
+        {"status": "lost", "date": 1796900000},
+    ]}})
+    assert [e.status for e in got] == [Status.IN_TRANSIT, Status.PROBLEM]
+    assert got[1].time.year == 2026
+
+    answer = {"shipments": [
+        {"tracking_code": "AB123456789", "status": "Yo'lda",
+         "departed_date": "01.12.2026", "updated_at": "2026-12-02 08:00:00"},
+        {"tracking_code": "OTHER000001", "arrived_date": "2026-12-05"},
+    ], "clientShipments": [{"tracking_code": "OTHER000002"}]}
+    got = fadcargo.parse(answer, "AB123456789")
+    assert [e.text for e in got] == ["Груз отправлен из Китая", "Yo'lda"]
+    first = fadcargo.parse({"chinaWarehouse": True}, "AB123456789")
+    later = fadcargo.parse({"chinaWarehouse": True}, "AB123456789")
+    assert merge(first, later) == first
+
+
+def test_template_stays_valid():
+    from custom_components.parcel_tracker.adapters import _template
+
+    got = _template.parse({"events": [{"time": "2026-12-10T10:00:00", "text": "Arrived"}]})
+    assert len(got) == 1 and got[0].status is Status.IN_TRANSIT
+    assert _template.TemplateAdapter(None).page_url.format("X")
 
 
 def test_pasted_events():
