@@ -185,6 +185,20 @@
           "description": "ID"
         }
       }
+    },
+    "telegram_mode": {
+      "name": "Режим Telegram-бота",
+      "description": "Только ввод посылок или ввод и просмотр; уведомления",
+      "fields": {
+        "mode": {
+          "name": "Режим",
+          "description": "input / full"
+        },
+        "notify": {
+          "name": "Уведомления",
+          "description": "on / off"
+        }
+      }
     }
   }
 }

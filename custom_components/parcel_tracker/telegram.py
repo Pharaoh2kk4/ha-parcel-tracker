@@ -22,8 +22,14 @@ _LOGGER = logging.getLogger(__name__)
 
 API = "https://api.telegram.org/bot{}/{}"
 _NUMBER = re.compile(r"(?=[A-Z]*[0-9])[A-Z0-9]{8,30}")
-HELP = ("Пришлите трек-номер и, если нужно, название через пробел.\n"
-        "Кнопки внизу показывают ваши посылки.")
+_PHONE = re.compile(r"\+?\d{9,15}")
+HELP_INPUT = ("Пришлите трек-номер, при желании название и телефон через пробел, "
+              "например:\nLP00123456789012 Запчасти для насоса\n"
+              "Статусы смотрите в Home Assistant.")
+HELP_FULL = ("Пришлите трек-номер и, если нужно, название через пробел.\n"
+             "Кнопки внизу показывают ваши посылки.")
+INPUT_ONLY = "Просмотр посылок в боте выключен. Статусы смотрите в Home Assistant."
+MODES = ("input", "full")  # input: only adding (the spec), full: also the menu
 WAIT = "Запрос отправлен. Дождитесь разрешения в Home Assistant."
 
 START = "▶️ Старт"
@@ -194,11 +200,15 @@ class Bot:
         session,
         token: str,
         access: Access,
-        add: Callable[[str, str], Awaitable[None]],
+        add: Callable[[str, str, str], Awaitable[None]],
         parcels: Callable[[], list[dict]],
         refresh: Callable[[str], Awaitable[None]],
         changed: Callable[[str | None], Awaitable[None]],
+        mode: str = "input",
+        notify: bool = True,
     ) -> None:
+        self.mode = mode if mode in MODES else "input"
+        self.notify = notify  # status changes are pushed to allowed chats
         self._session = session
         self._token = token
         self.access = access
@@ -227,23 +237,30 @@ class Bot:
             return (WAIT, {"remove_keyboard": True}) if asks else None
         words = message["text"].split()
         first = words[0] if words else ""
-        if message["text"] == PARCELS or first == "/list":
-            return list_screen(self._parcels(), False)
-        if message["text"] == ARCHIVE or first == "/archive":
-            return list_screen(self._parcels(), True)
+        full = self.mode == "full"
+        if message["text"] in (PARCELS, ARCHIVE) or first in ("/list", "/archive"):
+            if not full:
+                return INPUT_ONLY, {"remove_keyboard": True}
+            return list_screen(self._parcels(), message["text"] == ARCHIVE
+                               or first == "/archive")
         number = first.upper().replace("-", "")
+        keyboard = KEYBOARD if full else {"remove_keyboard": True}
         if message["text"] in (ADD, HELP_BUTTON) or not _NUMBER.fullmatch(number):
-            return HELP, KEYBOARD
+            return (HELP_FULL if full else HELP_INPUT), keyboard
+        rest = words[1:]
+        phone = ""
+        if rest and _PHONE.fullmatch(rest[-1]):
+            phone = rest.pop()
         try:
-            await self._add(number, " ".join(words[1:]))
+            await self._add(number, " ".join(rest), phone)
         except Exception as err:  # the user must get an answer either way
             _LOGGER.warning("Telegram: посылка не добавлена: %s", err)
             return f"Не получилось добавить: {err}", None
-        return f"Добавил посылку {number}", KEYBOARD
+        return f"Добавил посылку {number}", keyboard
 
     async def press(self, chat_id: str, data: str) -> Screen | None:
-        """The screen behind an inline button. Only for allowed chats."""
-        if chat_id not in self.access.allowed:
+        """The screen behind an inline button. Only for allowed chats, full mode."""
+        if chat_id not in self.access.allowed or self.mode != "full":
             return None
         action, _, value = data.partition(":")
         if action == "l":
@@ -264,11 +281,25 @@ class Bot:
             if "not modified" not in str(err):
                 _LOGGER.warning("Telegram: %s не выполнен (%s)", method, err.code)
 
-    async def welcome(self, chat_id: str) -> None:
-        """Allowed: open the menu."""
-        await self._call("setMyCommands", {
-            "commands": COMMANDS, "scope": {"type": "chat", "chat_id": chat_id}})
-        await self.send(chat_id, f"Доступ разрешён.\n{HELP}", KEYBOARD)
+    async def welcome(self, chat_id: str, text: str = "Доступ разрешён.") -> None:
+        """Allowed, or the mode changed: set up the menu to match."""
+        scope = {"type": "chat", "chat_id": chat_id}
+        if self.mode == "full":
+            await self._call("setMyCommands", {"commands": COMMANDS, "scope": scope})
+            await self.send(chat_id, f"{text}\n{HELP_FULL}", KEYBOARD)
+        else:
+            await self._call("deleteMyCommands", {"scope": scope})
+            await self.send(chat_id, f"{text}\n{HELP_INPUT}", {"remove_keyboard": True})
+
+    async def set_mode(self, mode: str, notify: bool) -> None:
+        """The administrator's choice. Chats are told only when the menu changes."""
+        changed = mode in MODES and mode != self.mode
+        if mode in MODES:
+            self.mode = mode
+        self.notify = notify
+        if changed:
+            for chat_id in list(self.access.allowed):
+                await self.welcome(chat_id, "Режим бота изменён.")
 
     async def unblocked(self, chat_id: str) -> None:
         await self.send(
@@ -311,6 +342,8 @@ class Bot:
                     "chat_id": chat_id, "message_id": message.get("message_id")})
 
     async def broadcast(self, text: str) -> None:
+        if not self.notify:
+            return
         for chat_id in list(self.access.allowed):
             await self.send(chat_id, text)
 

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from custom_components.parcel_tracker.adapters import cainiao, fadcargo, fargo, mandarin, mkexpress, myeds, uzpost
 from custom_components.parcel_tracker.detector import manual_pages, targets
+from custom_components.parcel_tracker import telegram
 from custom_components.parcel_tracker.telegram import Access, Bot
 from custom_components.parcel_tracker.manual import parse_pasted
 from custom_components.parcel_tracker.translate import russian
@@ -27,7 +28,7 @@ def event(days_ago, status, text="x"):
 
 
 def test_detector():
-    assert detect("lp 001 234 567 890 12").adapters == ("cainiao",)
+    assert detect("lp 001 234 567 890 12").adapters == ("cainiao", "uzpost")
     assert detect("CC123456789UZ").adapters == ("uzpost",)
     assert detect("RB123456789CN").adapters == ("cainiao", "uzpost")
     assert detect("SF1234567890123").carrier == "sf_express"
@@ -103,7 +104,7 @@ def test_cainiao_handoff():
                             "copyRealMailNo": "RB123456789CN"}) is None
     assert cainiao.handoff({"mailNo": "LP00123456789012"}) is None
     pairs = dict(targets({"number": "LP00123456789012", "alt_number": "123456789012"}))
-    assert pairs["LP00123456789012"] == ("cainiao",)
+    assert pairs["LP00123456789012"] == ("cainiao", "uzpost")
     assert pairs["123456789012"] == ("cainiao", "uzpost")
 
 
@@ -148,9 +149,9 @@ def test_handoff_keeps_old_numbers():
 
 
 def test_cargo_only_when_picked():
-    assert targets({"number": "YT2400000000000000"}) == [("YT2400000000000000", ("cainiao",))]
+    assert targets({"number": "YT2400000000000000"}) == [("YT2400000000000000", ("cainiao", "uzpost"))]
     assert targets({"number": "YT2400000000000000", "source": "mkexpress"}) == [
-        ("YT2400000000000000", ("cainiao", "mkexpress"))]
+        ("YT2400000000000000", ("cainiao", "uzpost", "mkexpress"))]
     assert targets({"number": "MYEDS123456"}) == [("MYEDS123456", ("myeds",))]
     assert targets({"number": "AB123456789CN", "source": "uzpost"}) == [
         ("AB123456789CN", ("uzpost",))]
@@ -177,7 +178,7 @@ def test_manual_pages():
     assert [p["name"] for p in manual_pages("12345678901", None, "yanwen")] == ["Yanwen"]
     assert [p["name"] for p in manual_pages("LP00123456789012", None, "sf")] == ["SF Express"]
     assert targets({"number": "LP00123456789012", "source": "sf"}) == [
-        ("LP00123456789012", ("cainiao",))]
+        ("LP00123456789012", ("cainiao", "uzpost"))]
 
 
 def test_telegram_only_for_allowed():
@@ -189,7 +190,7 @@ def test_telegram_only_for_allowed():
         "events": [], "sources": [], "manual": [],
     }
 
-    async def add(number, name):
+    async def add(number, name, phone=""):
         added.append((number, name))
 
     async def refresh(number):
@@ -199,7 +200,7 @@ def test_telegram_only_for_allowed():
         requests.append(request)
 
     access = Access({}, ["1"])
-    bot = Bot(None, "token", access, add, lambda: [parcel], refresh, changed)
+    bot = Bot(None, "token", access, add, lambda: [parcel], refresh, changed, "full")
 
     def say(chat_id, text, kind="private"):
         chat = {"id": chat_id, "type": kind, "first_name": "Ali", "username": "ali"}
@@ -262,6 +263,53 @@ def test_fargo_and_fad_answers():
     assert merge(first, later) == first
 
 
+def test_telegram_input_only_mode():
+    added, sent = [], []
+
+    async def add(number, name, phone=""):
+        added.append((number, name, phone))
+
+    async def none(*args):
+        pass
+
+    async def fake_call(session, token, method, data=None, timeout=20):
+        sent.append((method, (data or {}).get("text", "")))
+        return {}
+
+    telegram.call = fake_call
+    parcel = {"tracking_number": "LP00123456789012", "parcel_name": "Насос",
+              "status_name": "В пути", "stuck": False, "archived": False,
+              "status_history": [], "events": [], "sources": [], "manual": []}
+    bot = Bot(None, "t", Access({}, ["1"]), add, lambda: [parcel], none, none)
+    assert bot.mode == "input"  # the spec: the bot only takes numbers
+
+    def say(text):
+        chat = {"id": 1, "type": "private", "first_name": "Ali"}
+        return asyncio.run(bot.reply_to({"chat": chat, "text": text}))
+
+    assert say("lp00123456789012 Насос +998901234567")[0] == "Добавил посылку LP00123456789012"
+    assert added == [("LP00123456789012", "Насос", "+998901234567")]
+    assert say("/list")[0].startswith("Просмотр посылок в боте выключен")
+    assert asyncio.run(bot.press("1", "l:a")) is None
+    assert say("привет")[1] == {"remove_keyboard": True}
+
+    asyncio.run(bot.set_mode("full", True))  # one message per allowed chat
+    assert [m for m, _ in sent] == ["setMyCommands", "sendMessage"]
+    assert say("/list")[0] == "Ваши посылки: 1"
+
+    bot.notify = False
+    sent.clear()
+    asyncio.run(bot.broadcast("статус"))
+    assert sent == []
+
+
+def test_manual_carrier_keeps_automatic_sources():
+    # Picking a carrier that only a person can open does not stop the programs
+    for choice in ("jd", "sf", "dhl", None):
+        assert targets({"number": "JDX062031567030", "source": choice}) == [
+            ("JDX062031567030", ("cainiao", "uzpost"))]
+
+
 def test_template_stays_valid():
     from custom_components.parcel_tracker.adapters import _template
 
@@ -308,3 +356,14 @@ def test_timeline():
     done = [event(40, Status.DELIVERED), event(30, Status.IN_TRANSIT)]
     assert current_status(done, added, NOW, 14) == (Status.DELIVERED, False)
     assert Event.from_dict(merged[0].as_dict()) == merged[0]
+
+
+def test_carriers_recognised_by_number():
+    # At least five carriers are named from the shape of the number alone
+    shapes = {"LP00123456789012": "cainiao", "CC123456789UZ": "uzpost",
+              "MYEDS123456": "myeds", "SF1234567890123": "sf_express",
+              "YT2400000000000000": "yunexpress", "JDX062031567030": "jd",
+              "1Z999AA10123456784": "ups", "EE123456789CN": "china_post",
+              "4PX1234567890123": "fourpx"}
+    for number, carrier in shapes.items():
+        assert detect(number).carrier == carrier, number

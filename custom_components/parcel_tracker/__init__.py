@@ -21,6 +21,8 @@ from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_TG_ALLOWED,
+    CONF_TG_MODE,
+    CONF_TG_NOTIFY,
     CONF_TG_TOKEN,
     CONF_TG_USERNAME,
     DOMAIN,
@@ -38,7 +40,7 @@ from .telegram import call as tg_call
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.16"
+CARD_VERSION = "0.1.17"
 PANEL_PATH = "parcel-tracker"
 
 
@@ -134,6 +136,26 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         vol.Schema({vol.Required("token"): cv.string}),
     )
 
+    async def telegram_mode(call: ServiceCall) -> None:
+        coordinator = _coordinator(hass)
+        if not coordinator.telegram:
+            raise ServiceValidationError("Telegram-бот не подключён")
+        mode, notify = call.data["mode"], call.data["notify"]
+        entry = hass.config_entries.async_loaded_entries(DOMAIN)[0]
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_TG_MODE: mode, CONF_TG_NOTIFY: notify}
+        )
+        await coordinator.telegram["set_mode"](mode, notify)
+        coordinator.async_update_listeners()
+
+    async_register_admin_service(
+        hass, DOMAIN, "telegram_mode", telegram_mode,
+        vol.Schema({
+            vol.Required("mode"): vol.In(["input", "full"]),
+            vol.Required("notify"): cv.boolean,
+        }),
+    )
+
     async def telegram_unblock(call: ServiceCall) -> None:
         coordinator = _coordinator(hass)
         chat_id = call.data["chat_id"]
@@ -198,8 +220,8 @@ async def _start_bot(
                 notification_id=f"{DOMAIN}_tg_{request}",
             )
 
-    async def add(number: str, name: str) -> None:
-        await coordinator.async_add(number, name or None, None, None)
+    async def add(number: str, name: str, phone: str) -> None:
+        await coordinator.async_add(number, name or None, phone or None, None)
         hass.async_create_task(coordinator.async_refresh())
 
     def parcels() -> list[dict]:
@@ -217,6 +239,7 @@ async def _start_bot(
     bot = Bot(
         async_get_clientsession(hass), token,
         access, add, parcels, refresh, changed,
+        entry.options.get(CONF_TG_MODE, "input"), entry.options.get(CONF_TG_NOTIFY, True),
     )
     coordinator.telegram = {
         "bot": entry.options.get(CONF_TG_USERNAME, ""),
@@ -224,6 +247,8 @@ async def _start_bot(
         "welcome": bot.welcome,
         "close": bot.close,
         "unblocked": bot.unblocked,
+        "set_mode": bot.set_mode,
+        "settings": lambda: {"mode": bot.mode, "notify": bot.notify},
         "changed": changed,
     }
 

@@ -177,6 +177,7 @@ class InTransitSensor(CoordinatorEntity[ParcelCoordinator], SensorEntity):
             "parcel_tracker_summary": True,
             "telegram": telegram and {
                 "bot": telegram["bot"], "chats": telegram["access"].listing(),
+                **telegram["settings"](),
             },
             "archive": [
                 {

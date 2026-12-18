@@ -97,6 +97,9 @@ class ParcelTrackerCard extends HTMLElement {
         .need { margin-top: 6px; padding: 8px 10px; border-radius: 8px; font-size: .9em;
           border: 1px solid var(--warning-color, #ffa600); }
         .need a { color: var(--primary-color); }
+        .tg-settings { display: grid; gap: 8px; margin: 8px 0; }
+        .tg-settings label { display: grid; gap: 4px; font-size: .9em; }
+        .tg-settings .check { display: flex; align-items: center; gap: 8px; }
         .side { font-size: .75em; padding: 0 5px; border-radius: 4px;
           border: 1px solid var(--divider-color); color: var(--secondary-text-color); }
         textarea { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 8px;
@@ -171,6 +174,7 @@ class ParcelTrackerCard extends HTMLElement {
     root.getElementById("paste").addEventListener("submit", (e) => this._paste(e));
     root.getElementById("connect").addEventListener("submit", (e) => this._connect(e));
     root.querySelector("ha-card").addEventListener("click", (e) => this._click(e));
+    root.querySelector("ha-card").addEventListener("change", (e) => this._tgSettings(e));
   }
 
   async _call(service, data, note = "") {
@@ -209,6 +213,15 @@ class ParcelTrackerCard extends HTMLElement {
       form.reset();
       this._openPaste("");
     }
+  }
+
+  _tgSettings(event) {
+    if (!event.target.dataset?.tg) return;
+    const box = this.shadowRoot.getElementById("telegram");
+    this._call("telegram_mode", {
+      mode: box.querySelector('[data-tg="mode"]').value,
+      notify: box.querySelector('[data-tg="notify"]').checked,
+    });
   }
 
   async _connect(event) {
@@ -498,8 +511,19 @@ class ParcelTrackerCard extends HTMLElement {
     const link = tg.bot
       ? `<a href="https://t.me/${esc(tg.bot)}" target="_blank" rel="noreferrer">@${esc(tg.bot)} ↗</a>`
       : "";
+    const mode = tg.mode || "input";
+    const settings = `<div class="tg-settings">
+      <label>Как работает бот
+        <select data-tg="mode">
+          <option value="input" ${mode === "input" ? "selected" : ""}>Только ввод посылок (по ТЗ)</option>
+          <option value="full" ${mode === "full" ? "selected" : ""}>Ввод и просмотр посылок в боте</option>
+        </select></label>
+      <label class="check"><input type="checkbox" data-tg="notify"
+        ${tg.notify !== false ? "checked" : ""}> Присылать уведомления о смене статуса</label>
+    </div>`;
     return `<div class="section"><h3>Telegram</h3>
       <div class="src">Бот: ${link}. Откройте его и нажмите «Старт».</div>
+      ${settings}
       ${item("tg-off", "Отключить бота", 'class="toggle"')}
       ${rows || '<div class="note">Запросов пока нет</div>'}</div>`;
   }

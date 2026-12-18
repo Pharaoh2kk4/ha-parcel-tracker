@@ -21,14 +21,19 @@ DOMESTIC_HINT = (
 # Order matters: the first match wins.
 _RULES: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
     (r"MYEDS[A-Z0-9]{3,20}", "myeds", ("myeds",), ""),
-    (r"LP\d{12,18}", "cainiao", ("cainiao",), ""),
-    (r"CNG?\d{10,18}", "cainiao", ("cainiao",), ""),
+    # Second source behind the first: the number may already be past the border
+    (r"LP\d{12,18}", "cainiao", ("cainiao", "uzpost"), ""),
+    (r"CNG?\d{10,18}", "cainiao", ("cainiao", "uzpost"), ""),
+    (r"JD[A-Z]\d{10,15}", "jd", ("cainiao", "uzpost"), ""),
+    (r"4PX\d{10,20}", "fourpx", ("cainiao", "uzpost"), ""),
+    (r"1Z[0-9A-Z]{16}", "ups", ("cainiao", "uzpost"), ""),
     (r"[A-Z]{2}\d{9}UZ", "uzpost", ("uzpost",), ""),
     (r"[A-Z]{2}\d{9}CN", "china_post", ("cainiao", "uzpost"), ""),
+    (r"E[A-Z]\d{9}[A-Z]{2}", "ems", ("cainiao", "uzpost"), ""),
     (r"[A-Z]{2}\d{9}[A-Z]{2}", "international_post", ("cainiao", "uzpost"), ""),
-    (r"SF\d{10,15}", "sf_express", ("cainiao",), DOMESTIC_HINT),
-    (r"YT\d{16}", "yunexpress", ("cainiao",), ""),
-    (r"\d{10,20}", "china_domestic", ("cainiao",), DOMESTIC_HINT),
+    (r"SF\d{10,15}", "sf_express", ("cainiao", "uzpost"), DOMESTIC_HINT),
+    (r"YT\d{16}", "yunexpress", ("cainiao", "uzpost"), ""),
+    (r"\d{10,20}", "china_domestic", ("cainiao", "uzpost"), DOMESTIC_HINT),
 )
 
 

@@ -38,3 +38,11 @@ telegram_connect:
 telegram_unblock:
   fields:
     chat_id: {required: true, selector: {text: }}
+telegram_mode:
+  fields:
+    mode:
+      required: true
+      selector:
+        select:
+          options: [input, full]
+    notify: {required: true, selector: {boolean: }}

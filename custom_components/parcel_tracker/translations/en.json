@@ -185,6 +185,20 @@
           "description": "ID"
         }
       }
+    },
+    "telegram_mode": {
+      "name": "Telegram bot mode",
+      "description": "Input only or input and viewing; notifications",
+      "fields": {
+        "mode": {
+          "name": "Mode",
+          "description": "input / full"
+        },
+        "notify": {
+          "name": "Notifications",
+          "description": "on / off"
+        }
+      }
     }
   }
 }
