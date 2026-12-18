@@ -47,8 +47,9 @@ def detect(number: str) -> Detection:
 # Carriers the user can pick by hand. A cargo company is asked only when picked:
 # a number is never sent to a company that may have nothing to do with it.
 # These let only a person in: picking one adds its page to the parcel.
-MANUAL = ("sf", "yunexpress", "ems", "chinapost")
-CARGO = ("mkexpress", "myeds", "fadcargo", "fargo")
+MANUAL = ("sf", "yunexpress", "ems", "chinapost", "jd", "yanwen", "fourpx", "dhl", "fedex",
+          "ups", "aramex", "emu", "bts", "ipost")
+CARGO = ("mkexpress", "myeds", "fadcargo", "mandarin", "fargo")
 CHOICES = ("cainiao", "uzpost", *CARGO, *MANUAL)
 
 
@@ -75,19 +76,36 @@ def targets(parcel: dict) -> list[tuple[str, tuple[str, ...]]]:
     return pairs
 
 
-# key: (name, page of one number, number shape that offers it by itself)
+_NEVER = r"(?!)"  # no number shape: the page is offered only when picked
+
+# key: (side, name, page of one number, number shape that offers it by itself)
 _PAGES = {
-    "sf": ("SF Express",
+    "sf": ("CN", "SF Express",
            "https://www.sf-express.com/chn/en/waybill/waybill-detail/{}",
            r"SF\d{10,15}"),
-    "yunexpress": ("YunExpress",
+    "yunexpress": ("CN", "YunExpress",
                    "https://www.yuntrack.com/parcelTracking?id={}",
                    r"YT\d{16}"),
-    "ems": ("EMS",
+    "ems": ("CN", "EMS",
             "https://items.ems.post/api/publicTracking/track?language=EN&itemId={}",
             r"E[A-Z]\d{9}[A-Z]{2}"),
-    "chinapost": ("China Post", "https://www.ems.com.cn/qps/yjcx/",
+    "chinapost": ("CN", "China Post", "https://www.ems.com.cn/qps/yjcx/",
                   r"[A-Z]{2}\d{9}CN"),
+    "jd": ("CN", "JD Logistics",
+           "https://www.jdl.com/orderSearch/?waybillCodes={}",
+           r"JD[A-Z]\d{10,15}"),
+    # Offered by their number shape only where it is unambiguous, else on choice.
+    "yanwen": ("CN", "Yanwen", "https://track.yw56.com.cn/en/querydel?nums={}", _NEVER),
+    "fourpx": ("CN", "4PX", "https://track.4px.com/#/result/0/{}", r"4PX\d{10,20}"),
+    "dhl": ("мир", "DHL", "https://www.dhl.com/global-en/home/tracking.html?tracking-id={}",
+            _NEVER),
+    "fedex": ("мир", "FedEx", "https://www.fedex.com/fedextrack/?trknbr={}", _NEVER),
+    "ups": ("мир", "UPS", "https://www.ups.com/track?loc=en_US&tracknum={}", r"1Z[0-9A-Z]{16}"),
+    "aramex": ("мир", "Aramex", "https://www.aramex.com/track/results?ShipmentNumber={}",
+               _NEVER),
+    "emu": ("UZ", "EMU Express", "https://emu.uz/en/tracking?id={}", _NEVER),
+    "bts": ("UZ", "BTS Express", "https://bts.uz/en/", _NEVER),
+    "ipost": ("CN→UZ", "iPost", "https://ipost.uz/en/tracking/{}", _NEVER),
 }
 
 
@@ -96,10 +114,10 @@ def manual_pages(
 ) -> list[dict[str, str]]:
     """Official pages a person can open, but a program is not let into."""
     pages: list[dict[str, str]] = []
-    for key, (name, url, shape) in _PAGES.items():
+    for key, (side, name, url, shape) in _PAGES.items():
         if key != choice and not re.fullmatch(shape, number):
             continue
-        page = {"name": name, "url": url.format(number)}
+        page = {"name": name, "url": url.format(number), "side": side}
         if key == "sf":
             digits = re.sub(r"\D", "", phone or "")[-4:]
             page["note"] = "спросит последние 4 цифры телефона" + (

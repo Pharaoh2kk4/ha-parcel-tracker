@@ -9,7 +9,7 @@ from .const import Status
 from .models import Event
 
 
-ONCE = ("fadcargo",)
+ONCE = ("fadcargo", "mandarin")
 
 
 def merge(old: Iterable[Event], new: Iterable[Event]) -> list[Event]:

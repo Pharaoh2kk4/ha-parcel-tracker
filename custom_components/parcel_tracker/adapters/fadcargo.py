@@ -62,6 +62,7 @@ def parse(payload: Any, number: str) -> list[Event]:
 class FadCargoAdapter(Adapter):
     id = "fadcargo"
     name = "FAD Cargo"
+    side = "CN→UZ"
     page_url = "https://fadcargo.uz/#tracking"  # the site takes no number in the link
 
     async def fetch(self, number: str, phone: str | None = None) -> list[Event]:

@@ -162,6 +162,7 @@ def parse(payload: Any) -> list[Event]:
 class FargoAdapter(Adapter):
     id = "fargo"
     name = "Fargo"
+    side = "UZ"
     page_url = "https://fargo.uz/ru/track?id={}"
 
     async def fetch(self, number: str, phone: str | None = None) -> list[Event]:

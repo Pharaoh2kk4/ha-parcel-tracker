@@ -52,6 +52,7 @@ def parse(payload: Any) -> list[Event]:
 class MkExpressAdapter(Adapter):
     id = "mkexpress"
     name = "MK Express"
+    side = "CN→UZ"
     page_url = "https://mkexpress.uz/?track={}"
 
     async def fetch(self, number: str, phone: str | None = None) -> list[Event]:

@@ -50,6 +50,7 @@ def parse(payload: Any) -> list[Event]:
 class MyEdsAdapter(Adapter):
     id = "myeds"
     name = "MyEDS"
+    side = "CN→UZ"
     page_url = "https://myeds.uz/ru?track={}#kuzatish"
 
     async def fetch(self, number: str, phone: str | None = None) -> list[Event]:

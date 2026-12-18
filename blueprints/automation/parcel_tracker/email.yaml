@@ -33,7 +33,7 @@ actions:
   - repeat:
       for_each: >-
         {{ (trigger.event.data.subject ~ ' ' ~ trigger.event.data.text) | upper
-           | regex_findall('\\b(?:LP\\d{12,18}|CNG?\\d{10,18}|[A-Z]{2}\\d{9}[A-Z]{2}|YT\\d{16}|SF\\d{10,15}|MYEDS-?\\d{3,12})\\b')
+           | regex_findall('\\b(?:LP\\d{12,18}|CNG?\\d{10,18}|[A-Z]{2}\\d{9}[A-Z]{2}|YT\\d{16}|SF\\d{10,15}|JD[A-Z]\\d{10,15}|MYEDS-?\\d{3,12})\\b')
            | unique | list }}
       sequence:
         - if:

@@ -38,7 +38,7 @@ from .telegram import call as tg_call
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/parcel-card.js"
-CARD_VERSION = "0.1.15"
+CARD_VERSION = "0.1.16"
 PANEL_PATH = "parcel-tracker"
 
 

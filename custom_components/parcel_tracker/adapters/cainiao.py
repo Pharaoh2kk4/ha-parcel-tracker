@@ -65,6 +65,7 @@ def handoff(entry: dict[str, Any]) -> dict[str, str] | None:
 class CainiaoAdapter(Adapter):
     id = "cainiao"
     name = "Cainiao"
+    side = "CN"
     page_url = "https://global.cainiao.com/detail.htm?mailNoList={}"
     _paused_until = 0.0
 

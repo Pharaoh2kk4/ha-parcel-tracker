@@ -29,7 +29,8 @@ def _sources(parcel: dict) -> list[dict]:
         if adapter.id in adapters
     ]
     return [
-        {"name": adapter.name, "url": page["url"], "found": adapter.id in found}
+        {"name": adapter.name, "url": page["url"], "found": adapter.id in found,
+         "side": adapter.side}
         for adapter, page in pages
         if adapter.id in found or not found & {a.id for a in ADAPTERS}
     ]
@@ -84,7 +85,7 @@ def _details(parcel: dict, stuck_days: int, limit: int = EVENTS_IN_ATTRIBUTES) -
         "carrier": parcel["carrier"],
         "sources": _sources(parcel),
         "unavailable": [
-            {"name": adapter.name, "url": adapter.page_url.format(code)}
+            {"name": adapter.name, "url": adapter.page_url.format(code), "side": adapter.side}
             for code, adapters in targets(parcel)
             for adapter in ADAPTERS
             if adapter.id in adapters and adapter.id in parcel.get("unavailable", [])

@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from custom_components.parcel_tracker.adapters import cainiao, fadcargo, fargo, mkexpress, myeds, uzpost
+from custom_components.parcel_tracker.adapters import cainiao, fadcargo, fargo, mandarin, mkexpress, myeds, uzpost
 from custom_components.parcel_tracker.detector import manual_pages, targets
 from custom_components.parcel_tracker.telegram import Access, Bot
 from custom_components.parcel_tracker.manual import parse_pasted
@@ -172,6 +172,9 @@ def test_manual_pages():
     assert sf[0]["note"].endswith("4567") and "SF1234567890123" in sf[0]["url"]
     assert [p["name"] for p in manual_pages("EE123456789CN")] == ["EMS", "China Post"]
     assert manual_pages("LP00123456789012") == []
+    assert [p["name"] for p in manual_pages("JDX062031567030")] == ["JD Logistics"]
+    assert [p["name"] for p in manual_pages("1Z999AA10123456784")] == ["UPS"]
+    assert [p["name"] for p in manual_pages("12345678901", None, "yanwen")] == ["Yanwen"]
     assert [p["name"] for p in manual_pages("LP00123456789012", None, "sf")] == ["SF Express"]
     assert targets({"number": "LP00123456789012", "source": "sf"}) == [
         ("LP00123456789012", ("cainiao",))]
@@ -265,6 +268,17 @@ def test_template_stays_valid():
     got = _template.parse({"events": [{"time": "2026-12-10T10:00:00", "text": "Arrived"}]})
     assert len(got) == 1 and got[0].status is Status.IN_TRANSIT
     assert _template.TemplateAdapter(None).page_url.format("X")
+
+
+def test_mandarin_answer():
+    got = mandarin.parse({"found": True, "steps": [
+        {"step": 1, "status": "available", "updated_at": "2026-12-01T10:00:00"},
+        {"step": 2, "status": "pending", "updated_at": None},
+        {"step": 3, "status": "nodata", "updated_at": None},
+    ]})
+    assert [e.status for e in got] == [Status.ACCEPTED, Status.IN_TRANSIT]
+    assert mandarin.parse({"found": False, "steps": []}) == []
+    assert [p["side"] for p in manual_pages("1Z999AA10123456784")] == ["мир"]
 
 
 def test_pasted_events():

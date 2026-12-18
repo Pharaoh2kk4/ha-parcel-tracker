@@ -21,6 +21,7 @@ class Adapter:
     id: str
     name: str
     page_url: str  # the carrier's own page for one number, "{}" = number
+    side: str = ""  # where it knows the parcel: CN, UZ or CN→UZ (cargo, both)
 
     def __init__(self, session: aiohttp.ClientSession) -> None:
         self._session = session

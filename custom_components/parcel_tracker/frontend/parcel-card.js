@@ -5,11 +5,21 @@ const esc = (v) =>
 const when = (v) =>
   v ? new Date(v).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" }) : "";
 
+// Where each one knows the parcel: China, Uzbekistan, or both (cargo)
+const SIDES = { cainiao: "CN", uzpost: "UZ", mkexpress: "CN→UZ", myeds: "CN→UZ",
+  fadcargo: "CN→UZ", mandarin: "CN→UZ", fargo: "UZ", sf: "CN", yunexpress: "CN", ems: "CN",
+  chinapost: "CN", jd: "CN", yanwen: "CN", fourpx: "CN", dhl: "мир", fedex: "мир",
+  ups: "мир", aramex: "мир", emu: "UZ", bts: "UZ", ipost: "CN→UZ" };
+const tag = (side) => (side ? ` <span class="side">${esc(side)}</span>` : "");
+
 const SOURCES = { manual: "вручную", cainiao: "Cainiao", uzpost: "Почта Узбекистана",
-  mkexpress: "MK Express", myeds: "MyEDS", fadcargo: "FAD Cargo", fargo: "Fargo" };
+  mkexpress: "MK Express", myeds: "MyEDS", fadcargo: "FAD Cargo",
+  mandarin: "Mandarin Cargo", fargo: "Fargo" };
 
 const MANUAL = { sf: "SF Express", yunexpress: "YunExpress", ems: "EMS",
-  chinapost: "China Post" };
+  chinapost: "China Post", jd: "JD Logistics", yanwen: "Yanwen", fourpx: "4PX",
+  dhl: "DHL", fedex: "FedEx", ups: "UPS", aramex: "Aramex", emu: "EMU Express",
+  bts: "BTS Express", ipost: "iPost" };
 
 // A bookmark for the carrier page: the user passes the site's check, clicks it,
 // and the event lines open in Home Assistant. The data travels after "#", which
@@ -87,6 +97,8 @@ class ParcelTrackerCard extends HTMLElement {
         .need { margin-top: 6px; padding: 8px 10px; border-radius: 8px; font-size: .9em;
           border: 1px solid var(--warning-color, #ffa600); }
         .need a { color: var(--primary-color); }
+        .side { font-size: .75em; padding: 0 5px; border-radius: 4px;
+          border: 1px solid var(--divider-color); color: var(--secondary-text-color); }
         textarea { width: 100%; box-sizing: border-box; margin: 6px 0; padding: 8px;
           font: inherit; border-radius: 8px; border: 1px solid var(--divider-color);
           background: var(--card-background-color); color: var(--primary-text-color); }
@@ -143,11 +155,11 @@ class ParcelTrackerCard extends HTMLElement {
             <option value="">Перевозчик: определить по номеру</option>
             <optgroup label="Проверяются сами">
               ${Object.entries(SOURCES).filter(([id]) => id !== "manual").map(([id, label]) =>
-                `<option value="${id}">${label}</option>`).join("")}
+                `<option value="${id}">${label} · ${SIDES[id]}</option>`).join("")}
             </optgroup>
             <optgroup label="Нужно ваше участие">
               ${Object.entries(MANUAL).map(([id, label]) =>
-                `<option value="${id}">${label}</option>`).join("")}
+                `<option value="${id}">${label} · ${SIDES[id]}</option>`).join("")}
             </optgroup>
           </select>
           <button type="submit">Добавить посылку</button>
@@ -411,7 +423,7 @@ class ParcelTrackerCard extends HTMLElement {
   _checked(a) {
     const sources = a.sources || [];
     const links = sources
-      .map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.name)} ↗</a>`)
+      .map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noreferrer">${esc(s.name)} ↗</a>${tag(s.side)}`)
       .join(" · ");
     const found = sources.some((s) => s.found);
     const time = a.checked_at ? `проверено ${when(a.checked_at)}` : "ещё не проверено";
@@ -431,7 +443,7 @@ class ParcelTrackerCard extends HTMLElement {
     if (!pages.length) return "";
     const links = pages
       .map((p) => `<a href="${esc(p.url)}" data-manual target="_blank" rel="noreferrer">${
-        esc(p.name)} ↗</a>${p.note ? ` (${esc(p.note)})` : ""}`)
+        esc(p.name)} ↗</a>${tag(p.side)}${p.note ? ` (${esc(p.note)})` : ""}`)
       .join(" · ");
     const names = pages.map((p) => esc(p.name)).join(", ");
     const done = (a.events || []).some((e) => e.source === "manual");
